@@ -14,6 +14,7 @@ export interface DatabasePragmas {
 
 export class DatabaseConnection {
   private db: Database.Database | null = null;
+  private readOnlyDb: Database.Database | null = null;
   private readonly dbPath: string;
 
   constructor(dbPath: string) {
@@ -27,9 +28,26 @@ export class DatabaseConnection {
     return this.db;
   }
 
+  /**
+   * Separate read-only connection per Architecture Section 5 Rule 4
+   * Used for reports and analytical queries so reads never lock the serialized writer.
+   */
+  get readDb(): Database.Database {
+    if (!this.readOnlyDb) {
+      if (!this.db) {
+        throw new AppError('Database is not initialized', ErrorCodes.DATABASE_INITIALIZATION_FAILED);
+      }
+      this.readOnlyDb = new Database(this.dbPath, { readonly: true });
+      this.readOnlyDb.pragma('journal_mode = WAL');
+      this.readOnlyDb.pragma('busy_timeout = 5000');
+    }
+    return this.readOnlyDb;
+  }
+
   get path(): string {
     return this.dbPath;
   }
+
 
   initialize(): void {
     const logger = getLogger();
@@ -227,6 +245,16 @@ export class DatabaseConnection {
   }
 
   public close(): void {
+    if (this.readOnlyDb) {
+      try {
+        this.readOnlyDb.close();
+      } catch (err) {
+        getLogger().warn({ err }, 'Error during read-only database close');
+      } finally {
+        this.readOnlyDb = null;
+      }
+    }
+
     if (this.db) {
       try {
         // Run checkpoint before closing
@@ -240,3 +268,4 @@ export class DatabaseConnection {
     }
   }
 }
+
