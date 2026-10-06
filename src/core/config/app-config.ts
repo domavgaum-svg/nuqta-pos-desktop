@@ -17,9 +17,13 @@ export interface AppConfig {
   paths: AppPaths;
 }
 
+export type AppConfigOverrides = Partial<Omit<AppConfig, 'host'>> & {
+  host?: Partial<AppConfig['host']>;
+};
+
 let activeConfig: AppConfig | null = null;
 
-export function loadAppConfig(overrides?: Partial<AppConfig>): AppConfig {
+export function loadAppConfig(overrides?: AppConfigOverrides): AppConfig {
   const env = (process.env.NODE_ENV as AppConfig['env']) || 'development';
   const paths = overrides?.paths || resolveAppPaths();
   const loopbackSecret = overrides?.host?.loopbackSecret || process.env.POS_LOOPBACK_SECRET || crypto.randomBytes(32).toString('hex');
@@ -30,19 +34,18 @@ export function loadAppConfig(overrides?: Partial<AppConfig>): AppConfig {
   const mode = (process.env.POS_MODE as AppConfig['mode']) || overrides?.mode || 'single-pc';
 
   activeConfig = {
-    version: '0.1.0',
-    env,
-    mode,
+    version: overrides?.version || '0.1.0',
+    env: overrides?.env || env,
+    mode: overrides?.mode || mode,
     host: {
-      bindAddress,
-      port,
-      loopbackSecret,
-      lanAddress,
-      lanPort,
-      ...overrides?.host
+      bindAddress: overrides?.host?.bindAddress ?? bindAddress,
+      port: overrides?.host?.port ?? port,
+      loopbackSecret: overrides?.host?.loopbackSecret ?? loopbackSecret,
+      lanAddress: overrides?.host?.lanAddress ?? lanAddress,
+      lanPort: overrides?.host?.lanPort ?? lanPort,
+      ...(overrides?.host?.tlsFingerprint ? { tlsFingerprint: overrides.host.tlsFingerprint } : {})
     },
-    paths,
-    ...overrides
+    paths: overrides?.paths || paths
   };
 
   return activeConfig;

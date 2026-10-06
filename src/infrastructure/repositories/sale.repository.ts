@@ -17,6 +17,7 @@ export interface SaleRow {
   document_number: string | null;
   sale_type: 'SALE' | 'RETURN';
   original_sale_id: string | null;
+  customer_id?: string | null;
   status: 'DRAFT' | 'HELD' | 'CLOSED' | 'VOIDED';
   subtotal: number;
   discount_total: number;
@@ -144,6 +145,7 @@ export class SaleRepository {
     documentNumber: string;
     saleType: 'SALE' | 'RETURN';
     originalSaleId?: string | null;
+    customerId?: string | null;
     calculation: CalculatedSaleDocument;
     businessDate: string;
     receiptProfileSnapshot: unknown;
@@ -165,11 +167,11 @@ export class SaleRepository {
     this.db.prepare(`
       INSERT INTO sales (
         id, organization_id, branch_id, device_id, user_id, shift_id,
-        request_id, document_number, sale_type, original_sale_id, status,
+        request_id, document_number, sale_type, original_sale_id, customer_id, status,
         subtotal, discount_total, tax_total, grand_total,
         rounding_mode, rounding_delta, business_date, receipt_profile_snapshot,
         created_at, closed_at, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CLOSED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CLOSED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       params.id,
       params.organizationId,
@@ -181,6 +183,7 @@ export class SaleRepository {
       params.documentNumber,
       params.saleType,
       params.originalSaleId || null,
+      params.customerId || null,
       params.calculation.subtotal.minorUnits,
       params.calculation.discountTotal.minorUnits,
       params.calculation.taxTotal.minorUnits,
@@ -292,5 +295,134 @@ export class SaleRepository {
       SET status = 'VOIDED', voided_at = ?
       WHERE id = ? AND status = 'CLOSED'
     `).run(voidedAt, saleId);
+  }
+
+  holdSale(params: {
+    id: string;
+    organizationId: string;
+    branchId: string;
+    deviceId: string;
+    userId: string;
+    label: string;
+    subtotalMinor: number;
+    grandTotalMinor: number;
+    itemsJson: string;
+  }): void {
+    const now = new Date().toISOString();
+    this.db.prepare(`
+      INSERT INTO sales (
+        id, organization_id, branch_id, device_id, user_id,
+        request_id, sale_type, status, subtotal, discount_total, tax_total, grand_total,
+        rounding_mode, rounding_delta, business_date, receipt_profile_snapshot, created_at, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, 'SALE', 'HELD', ?, 0, 0, ?, 'HALF_UP', 0, date('now'), ?, ?, ?)
+    `).run(
+      params.id,
+      params.organizationId,
+      params.branchId,
+      params.deviceId,
+      params.userId,
+      params.id,
+      params.subtotalMinor,
+      params.grandTotalMinor,
+      JSON.stringify({ label: params.label, items: JSON.parse(params.itemsJson) }),
+      now,
+      params.userId
+    );
+  }
+
+  listHeldSales(deviceId?: string): Array<{
+    id: string;
+    label: string;
+    subtotal: number;
+    grandTotal: number;
+    createdAt: string;
+    items: unknown[];
+  }> {
+    let query = `SELECT id, grand_total, subtotal, receipt_profile_snapshot, created_at FROM sales WHERE status = 'HELD'`;
+    const sqlParams: unknown[] = [];
+    if (deviceId) {
+      query += ` AND device_id = ?`;
+      sqlParams.push(deviceId);
+    }
+    query += ` ORDER BY created_at DESC`;
+
+    const rows = this.db.prepare(query).all(...sqlParams) as Array<{
+      id: string;
+      grand_total: number;
+      subtotal: number;
+      receipt_profile_snapshot: string;
+      created_at: string;
+    }>;
+
+    return rows.map((r) => {
+      let parsed: { label?: string; items?: unknown[] } = {};
+      try {
+        parsed = JSON.parse(r.receipt_profile_snapshot);
+      } catch {
+        // Fallback
+      }
+      return {
+        id: r.id,
+        label: parsed.label || 'Held Ticket',
+        subtotal: r.subtotal,
+        grandTotal: r.grand_total,
+        createdAt: r.created_at,
+        items: parsed.items || []
+      };
+    });
+  }
+
+  getHeldSale(id: string): {
+    id: string;
+    label: string;
+    subtotal: number;
+    grandTotal: number;
+    createdAt: string;
+    items: unknown[];
+  } | null {
+    const row = this.db.prepare(`
+      SELECT id, grand_total, subtotal, receipt_profile_snapshot, created_at
+      FROM sales WHERE id = ? AND status = 'HELD'
+    `).get(id) as {
+      id: string;
+      grand_total: number;
+      subtotal: number;
+      receipt_profile_snapshot: string;
+      created_at: string;
+    } | undefined;
+
+    if (!row) return null;
+
+    let parsed: { label?: string; items?: unknown[] } = {};
+    try {
+      parsed = JSON.parse(row.receipt_profile_snapshot);
+    } catch {
+      // Fallback
+    }
+    return {
+      id: row.id,
+      label: parsed.label || 'Held Ticket',
+      subtotal: row.subtotal,
+      grandTotal: row.grand_total,
+      createdAt: row.created_at,
+      items: parsed.items || []
+    };
+  }
+
+  deleteHeldSale(id: string): boolean {
+    const res = this.db.prepare(`DELETE FROM sales WHERE id = ? AND status = 'HELD'`).run(id);
+    return res.changes > 0;
+  }
+
+  listRecentClosedSales(branchId?: string, limit = 50): SaleRow[] {
+    let query = `SELECT * FROM sales WHERE status = 'CLOSED'`;
+    const sqlParams: unknown[] = [];
+    if (branchId) {
+      query += ` AND branch_id = ?`;
+      sqlParams.push(branchId);
+    }
+    query += ` ORDER BY closed_at DESC LIMIT ?`;
+    sqlParams.push(limit);
+    return this.db.prepare(query).all(...sqlParams) as SaleRow[];
   }
 }

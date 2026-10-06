@@ -283,4 +283,43 @@ export class CatalogRepository {
     if (!pkg) return null;
     return this.getPackagingDetails(pkg.id);
   }
+
+  listCategories(organizationId: string): CategoryRow[] {
+    return this.db.prepare(`
+      SELECT * FROM categories
+      WHERE organization_id = ? AND is_active = 1
+      ORDER BY sort_order ASC, name ASC
+    `).all(organizationId) as CategoryRow[];
+  }
+
+  listSellableItems(params?: { organizationId?: string; categoryId?: string; search?: string }): PackagingDetails[] {
+    let query = `
+      SELECT vp.id FROM variant_packagings vp
+      JOIN product_variants pv ON pv.id = vp.variant_id
+      JOIN products p ON p.id = pv.product_id
+      WHERE vp.is_active = 1 AND pv.is_active = 1 AND p.is_active = 1
+    `;
+    const sqlParams: unknown[] = [];
+
+    if (params?.organizationId) {
+      query += ` AND p.organization_id = ?`;
+      sqlParams.push(params.organizationId);
+    }
+
+    if (params?.categoryId) {
+      query += ` AND p.category_id = ?`;
+      sqlParams.push(params.categoryId);
+    }
+
+    if (params?.search && params.search.trim()) {
+      query += ` AND (p.name LIKE ? OR pv.name LIKE ? OR vp.barcode = ? OR pv.sku = ?)`;
+      const term = `%${params.search.trim()}%`;
+      sqlParams.push(term, term, params.search.trim(), params.search.trim());
+    }
+
+    query += ` ORDER BY p.name ASC, vp.is_default DESC LIMIT 100`;
+
+    const rows = this.db.prepare(query).all(...sqlParams) as { id: string }[];
+    return rows.map((r) => this.getPackagingDetails(r.id)!).filter(Boolean);
+  }
 }

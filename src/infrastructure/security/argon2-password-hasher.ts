@@ -128,4 +128,12 @@ export class Argon2PasswordHasher {
       return false;
     }
   }
+
+  async hashPassword(plainText: string): Promise<string> {
+    return this.hash(plainText);
+  }
+
+  async verifyPassword(plainText: string, encodedHash: string): Promise<boolean> {
+    return this.verify(plainText, encodedHash);
+  }
 }

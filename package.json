@@ -6,12 +6,12 @@
   "main": "dist/electron/main.js",
   "scripts": {
     "clean": "rimraf dist release",
-    "build:server": "tsc -p tsconfig.json",
+    "build:server": "tsc -p tsconfig.build.json",
     "build:ui": "vite build",
     "build": "npm run clean && npm run build:server && npm run build:ui",
     "start:host": "node dist/host/runtime.js",
     "dev:ui": "vite",
-    "dev:server": "tsc -p tsconfig.json --watch",
+    "dev:server": "tsc -p tsconfig.build.json --watch",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
@@ -44,5 +44,32 @@
     "typescript": "^5.7.3",
     "vite": "^6.2.0",
     "vitest": "^3.0.5"
+  },
+  "author": "POS Platform Team",
+  "build": {
+    "appId": "com.posplatform.host",
+    "productName": "POS Platform",
+    "npmRebuild": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json",
+      "node_modules/better-sqlite3/**/*"
+    ],
+    "asarUnpack": [
+      "**/node_modules/better-sqlite3/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
   }
 }

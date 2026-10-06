@@ -103,6 +103,42 @@ export class OrganizationRepository {
     return row || null;
   }
 
+  updateOrganization(id: string, params: {
+    name?: string;
+    legalName?: string | null;
+    taxNumber?: string | null;
+    currencyCode?: string;
+    fiscalMode?: 'OFF' | 'E_RECEIPT' | 'E_INVOICE';
+  }): OrganizationRow | null {
+    const updates: string[] = ['updated_at = ?'];
+    const values: unknown[] = [new Date().toISOString()];
+
+    if (params.name !== undefined) {
+      updates.push('name = ?');
+      values.push(params.name);
+    }
+    if (params.legalName !== undefined) {
+      updates.push('legal_name = ?');
+      values.push(params.legalName);
+    }
+    if (params.taxNumber !== undefined) {
+      updates.push('tax_number = ?');
+      values.push(params.taxNumber);
+    }
+    if (params.currencyCode !== undefined) {
+      updates.push('currency_code = ?');
+      values.push(params.currencyCode);
+    }
+    if (params.fiscalMode !== undefined) {
+      updates.push('fiscal_mode = ?');
+      values.push(params.fiscalMode);
+    }
+
+    values.push(id);
+    this.db.prepare(`UPDATE organizations SET ${updates.join(', ')} WHERE id = ?`).run(...values);
+    return this.getOrganizationById(id);
+  }
+
   createBranch(params: {
     organizationId: string;
     code: string;
@@ -182,5 +218,13 @@ export class OrganizationRepository {
   getPaymentMethodById(id: string): PaymentMethodRow | null {
     const row = this.db.prepare(`SELECT * FROM payment_methods WHERE id = ?`).get(id) as PaymentMethodRow | undefined;
     return row || null;
+  }
+
+  listPaymentMethods(organizationId: string): PaymentMethodRow[] {
+    return this.db.prepare(`
+      SELECT * FROM payment_methods
+      WHERE organization_id = ? AND is_active = 1
+      ORDER BY code ASC
+    `).all(organizationId) as PaymentMethodRow[];
   }
 }

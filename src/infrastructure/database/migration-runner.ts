@@ -12,9 +12,11 @@ export interface MigrationRecord {
 
 export class MigrationRunner {
   private readonly db: Database.Database;
+  private readonly defaultMigrations: Migration[];
 
-  constructor(db: Database.Database) {
+  constructor(db: Database.Database, defaultMigrations: Migration[] = allMigrations) {
     this.db = db;
+    this.defaultMigrations = defaultMigrations;
   }
 
   public ensureMigrationsTable(): void {
@@ -43,7 +45,7 @@ export class MigrationRunner {
     return row?.max_version ?? 0;
   }
 
-  public runPendingMigrations(migrations: Migration[] = allMigrations): number {
+  public runPendingMigrations(migrations: Migration[] = this.defaultMigrations): number {
     const logger = getLogger();
     this.ensureMigrationsTable();
 

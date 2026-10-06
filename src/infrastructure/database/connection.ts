@@ -176,6 +176,56 @@ export class DatabaseConnection {
     logger.info({ destinationPath }, 'SQLite online backup completed and verified');
   }
 
+  public setBusyTimeout(timeoutMs: number): void {
+    if (!this.db) {
+      throw new AppError('Database is not initialized', ErrorCodes.DATABASE_INITIALIZATION_FAILED);
+    }
+    const safeTimeout = Math.max(5000, timeoutMs);
+    this.db.pragma(`busy_timeout = ${safeTimeout}`);
+  }
+
+  public checkpoint(mode: 'PASSIVE' | 'FULL' | 'RESTART' | 'TRUNCATE' = 'PASSIVE'): void {
+    if (!this.db) {
+      throw new AppError('Database is not initialized', ErrorCodes.DATABASE_INITIALIZATION_FAILED);
+    }
+    this.db.pragma(`wal_checkpoint(${mode})`);
+  }
+
+  public reopen(): void {
+    this.close();
+    this.initialize();
+  }
+
+  public withBusyRetry<T>(operation: () => T, maxRetries = 5, initialDelayMs = 50): T {
+    let attempt = 0;
+    while (true) {
+      try {
+        return operation();
+      } catch (err: any) {
+        const isBusy =
+          err?.code === 'SQLITE_BUSY' ||
+          err?.code === 'SQLITE_LOCKED' ||
+          (typeof err?.message === 'string' &&
+            (err.message.includes('database is locked') ||
+              err.message.includes('database is busy')));
+
+        if (isBusy && attempt < maxRetries) {
+          attempt++;
+          const jitter = Math.floor(Math.random() * 30);
+          const backoffMs = initialDelayMs * Math.pow(2, attempt - 1) + jitter;
+          getLogger().warn(
+            { attempt, maxRetries, backoffMs, errCode: err?.code },
+            'Database busy or locked, retrying operation with exponential backoff'
+          );
+          // Synchronous sleep since better-sqlite3 runs synchronously on current thread
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, backoffMs);
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
   public close(): void {
     if (this.db) {
       try {

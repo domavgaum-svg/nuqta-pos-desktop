@@ -218,4 +218,47 @@ export class InventoryRepository {
 
     return this.getBalance(branchId, variantId)!;
   }
+
+  listBalances(branchId: string): Array<StockBalanceRow & {
+    variant_name: string;
+    sku: string | null;
+    product_name: string;
+    base_unit_name: string;
+    base_unit_scale: number;
+  }> {
+    return this.db.prepare(`
+      SELECT
+        sb.*,
+        pv.name as variant_name,
+        pv.sku as sku,
+        p.name as product_name,
+        u.name as base_unit_name,
+        u.scale as base_unit_scale
+      FROM stock_balances sb
+      JOIN product_variants pv ON pv.id = sb.variant_id
+      JOIN products p ON p.id = pv.product_id
+      JOIN units u ON u.id = pv.base_unit_id
+      WHERE sb.branch_id = ?
+      ORDER BY p.name ASC, pv.name ASC
+    `).all(branchId) as any[];
+  }
+
+  listMovements(branchId: string, options?: { variantId?: string; limit?: number }): StockMovementRow[] {
+    let query = 'SELECT * FROM stock_movements WHERE branch_id = ?';
+    const params: unknown[] = [branchId];
+
+    if (options?.variantId) {
+      query += ' AND variant_id = ?';
+      params.push(options.variantId);
+    }
+
+    query += ' ORDER BY created_at DESC';
+
+    if (options?.limit) {
+      query += ' LIMIT ?';
+      params.push(options.limit);
+    }
+
+    return this.db.prepare(query).all(...params) as StockMovementRow[];
+  }
 }

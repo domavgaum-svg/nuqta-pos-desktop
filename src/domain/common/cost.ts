@@ -13,12 +13,17 @@ export const COST_SCALE = 1000;
 export class InventoryCost {
   public readonly scaledUnits: bigint;
 
-  constructor(scaledUnits: bigint | number) {
-    const val = typeof scaledUnits === 'number' ? BigInt(Math.trunc(scaledUnits)) : scaledUnits;
-    this.scaledUnits = val;
+  constructor(scaledUnits: bigint | number | null | undefined) {
+    if (scaledUnits === null || scaledUnits === undefined) {
+      this.scaledUnits = 0n;
+    } else if (typeof scaledUnits === 'number') {
+      this.scaledUnits = BigInt(Math.trunc(scaledUnits));
+    } else {
+      this.scaledUnits = scaledUnits;
+    }
   }
 
-  static fromScaled(scaledUnits: bigint | number): InventoryCost {
+  static fromScaled(scaledUnits: bigint | number | null | undefined): InventoryCost {
     return new InventoryCost(scaledUnits);
   }
 

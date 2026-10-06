@@ -49,4 +49,12 @@ export class ProductService {
   getPackagingDetails(packagingId: string): PackagingDetails | null {
     return this.catalogRepo.getPackagingDetails(packagingId);
   }
+
+  listCategories(organizationId: string) {
+    return this.catalogRepo.listCategories(organizationId);
+  }
+
+  listSellableItems(params?: { organizationId?: string; categoryId?: string; search?: string }) {
+    return this.catalogRepo.listSellableItems(params);
+  }
 }

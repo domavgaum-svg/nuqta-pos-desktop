@@ -11,6 +11,7 @@ import { PersistenceTestService } from '../../src/application/system/persistence
 import { DevicePairingManager } from '../../src/infrastructure/security/device-pairing.js';
 import { createHttpServer } from '../../src/transport/http/server.js';
 import { ErrorCodes } from '../../src/core/errors/codes.js';
+import { allMigrations } from '../../src/infrastructure/database/migrations/index.js';
 
 describe('Integration: Host Local API & Loopback Transport', () => {
   let tempDir: string;
@@ -76,7 +77,7 @@ describe('Integration: Host Local API & Loopback Transport', () => {
     expect(body.database.pragmas.journalMode).toBe('wal');
     expect(body.database.pragmas.foreignKeys).toBe(true);
     expect(body.database.pragmas.synchronous).toBe('FULL');
-    expect(body.database.schemaVersion).toBe(2);
+    expect(body.database.schemaVersion).toBe(allMigrations.length);
     expect(body.database.integrityCheck).toBe('ok');
   });
 

@@ -28,13 +28,17 @@ describe('Integration: Migration Runner', () => {
     expect(runner.getCurrentVersion()).toBe(0);
 
     const newVersion = runner.runPendingMigrations();
-    expect(newVersion).toBe(2);
-    expect(runner.getCurrentVersion()).toBe(2);
+    expect(newVersion).toBe(6);
+    expect(runner.getCurrentVersion()).toBe(6);
 
     const applied = runner.getAppliedMigrations();
-    expect(applied.length).toBe(2);
+    expect(applied.length).toBe(6);
     expect(applied[0].name).toBe('001_milestone0_baseline');
     expect(applied[1].name).toBe('002_phase1_production_schema');
+    expect(applied[2].name).toBe('003_phase5_inventory_purchasing');
+    expect(applied[3].name).toBe('004_phase6_customers_credit');
+    expect(applied[4].name).toBe('005_phase7_business_modules');
+    expect(applied[5].name).toBe('006_phase9_fiscal_integration');
 
     // Verify system_metadata table created
     const tableExists = connection.rawDb.prepare(
@@ -46,12 +50,12 @@ describe('Integration: Migration Runner', () => {
   it('is idempotent when run multiple times', () => {
     const runner = new MigrationRunner(connection.rawDb, allMigrations);
     runner.runPendingMigrations();
-    expect(runner.getCurrentVersion()).toBe(2);
+    expect(runner.getCurrentVersion()).toBe(6);
 
-    // Running again should apply 0 migrations and retain version 2
+    // Running again should apply 0 migrations and retain version 6
     const secondRunVersion = runner.runPendingMigrations();
-    expect(secondRunVersion).toBe(2);
-    expect(runner.getAppliedMigrations().length).toBe(2);
+    expect(secondRunVersion).toBe(6);
+    expect(runner.getAppliedMigrations().length).toBe(6);
   });
 
   it('rolls back and leaves database clean if a migration fails', () => {
@@ -59,16 +63,16 @@ describe('Integration: Migration Runner', () => {
     runner.runPendingMigrations();
 
     const failingMigration = {
-      version: 3,
-      name: '003_failing_migration',
+      version: 7,
+      name: '007_failing_migration',
       up: () => {
         throw new Error('Intentional migration syntax failure');
       }
     };
 
-    expect(() => runner.runPendingMigrations([failingMigration])).toThrow(/Migration 3/);
+    expect(() => runner.runPendingMigrations([failingMigration])).toThrow(/Migration 7/);
 
-    // Version remains at 2
-    expect(runner.getCurrentVersion()).toBe(2);
+    // Version remains at 6
+    expect(runner.getCurrentVersion()).toBe(6);
   });
 });

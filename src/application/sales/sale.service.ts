@@ -15,6 +15,7 @@ import { FiscalRepository } from '../../infrastructure/repositories/fiscal.repos
 import { IdempotencyRepository } from '../../infrastructure/repositories/idempotency.repository.js';
 import { AuditRepository } from '../../infrastructure/repositories/audit.repository.js';
 import { OrganizationRepository } from '../../infrastructure/repositories/organization.repository.js';
+import { CustomerRepository } from '../../infrastructure/repositories/customer.repository.js';
 import { AppError } from '../../core/errors/app-error.js';
 import { ErrorCodes } from '../../core/errors/codes.js';
 
@@ -22,6 +23,7 @@ export interface CompleteSaleItemInput {
   packagingId: string;
   quantitySelling: number; // in selling unit scale
   lineDiscountMinor?: number;
+  unitPriceMinor?: number;
 }
 
 export interface PaymentInput {
@@ -39,6 +41,7 @@ export interface CompleteSaleDto {
   deviceId: string;
   userId: string;
   shiftId: string;
+  customerId?: string;
   documentDiscountMinor?: number;
   items: CompleteSaleItemInput[];
   payments: PaymentInput[];
@@ -72,7 +75,8 @@ export class SaleService {
     private readonly fiscalRepo: FiscalRepository,
     private readonly idempotencyRepo: IdempotencyRepository,
     private readonly auditRepo: AuditRepository,
-    private readonly orgRepo: OrganizationRepository
+    private readonly orgRepo: OrganizationRepository,
+    private readonly customerRepo?: CustomerRepository
   ) {}
 
   /**
@@ -120,7 +124,7 @@ export class SaleService {
           baseScale: details.baseUnit.scale,
           factorToBase: details.packaging.factor_to_base,
           quantitySelling: Quantity.fromScaled(item.quantitySelling, details.unit.scale),
-          unitPrice: new Money(details.packaging.price),
+          unitPrice: item.unitPriceMinor !== undefined ? new Money(item.unitPriceMinor) : new Money(details.packaging.price),
           lineDiscount: item.lineDiscountMinor ? new Money(item.lineDiscountMinor) : Money.zero(),
           taxComponents: details.taxes
         };
@@ -146,6 +150,7 @@ export class SaleService {
         }
 
         const isCash = method.method_type === 'CASH';
+        const isCredit = method.method_type === 'CREDIT';
         const applied = new Money(p.amountAppliedMinor);
         let received: Money | null = null;
         let change: Money | null = null;
@@ -159,6 +164,28 @@ export class SaleService {
           received = new Money(rMinor);
           change = received.subtract(applied);
           netCash = applied; // net cash to drawer is amount applied, not amount received!
+        } else if (isCredit) {
+          if (!dto.customerId) {
+            throw new AppError('Customer must be specified for credit payment method', ErrorCodes.VALIDATION_ERROR);
+          }
+          const cRepo = this.customerRepo || new CustomerRepository(this.db);
+          const customer = cRepo.getCustomerById(dto.customerId);
+          if (!customer) {
+            throw new AppError(`Customer not found: ${dto.customerId}`, ErrorCodes.VALIDATION_ERROR);
+          }
+          if (customer.is_active !== 1) {
+            throw new AppError('Customer account is disabled', ErrorCodes.VALIDATION_ERROR);
+          }
+          if (customer.allow_credit !== 1) {
+            throw new AppError('Customer is not allowed to purchase on credit', ErrorCodes.VALIDATION_ERROR);
+          }
+          if (customer.credit_limit > 0 && customer.current_balance + p.amountAppliedMinor > customer.credit_limit) {
+            throw new AppError(
+              `Credit limit exceeded. Current balance: ${(customer.current_balance / 100).toFixed(2)} EGP, Limit: ${(customer.credit_limit / 100).toFixed(2)} EGP`,
+              ErrorCodes.VALIDATION_ERROR
+            );
+          }
+          netCash = Money.zero();
         }
 
         return {
@@ -246,6 +273,7 @@ export class SaleService {
         requestId: dto.requestId,
         documentNumber: formattedDocumentNumber,
         saleType: 'SALE',
+        customerId: dto.customerId || null,
         calculation,
         businessDate: shift.business_date,
         receiptProfileSnapshot: receiptProfile,
@@ -253,9 +281,55 @@ export class SaleService {
         cogsAssignments
       });
 
+      // 9b. Record credit ledger entries for credit payments
+      for (const p of dto.payments) {
+        const method = this.orgRepo.getPaymentMethodById(p.paymentMethodId);
+        if (method?.method_type === 'CREDIT' && dto.customerId) {
+          const cRepo = this.customerRepo || new CustomerRepository(this.db);
+          cRepo.recordLedgerEntry({
+            organizationId: dto.organizationId,
+            customerId: dto.customerId,
+            entryType: 'SALE_CHARGE',
+            direction: 'DEBIT',
+            amount: p.amountAppliedMinor,
+            sourceType: 'SALE',
+            sourceId: saleId,
+            notes: `Sale #${formattedDocumentNumber}`,
+            createdBy: dto.userId
+          });
+        }
+      }
+
       // 10. Fiscal document (if fiscal_mode != 'OFF')
       if (org && org.fiscal_mode !== 'OFF') {
-        this.fiscalRepo.createFiscalDocument({
+        const fiscalItems = saleWithDetails.items.map((it, idx) => {
+          const calcLine = calculation.lines[idx];
+          const itemTaxes = (calcLine?.taxes || []).map(t => ({
+            taxCode: t.taxCodeSnapshot,
+            taxName: t.taxNameSnapshot,
+            rateBasisPoints: t.rateBasisPoints,
+            taxBase: t.taxBase.minorUnits,
+            taxAmount: t.taxAmount.minorUnits,
+            calculationOrder: t.calculationOrder
+          }));
+
+          return {
+            saleItemId: it.id,
+            lineNumber: it.line_number,
+            productCode: it.sku_snapshot || null,
+            productName: it.product_name_snapshot,
+            unitCode: it.unit_name_snapshot || 'EA',
+            quantity: it.quantity,
+            unitPrice: it.unit_price,
+            discountAmount: it.discount_amount,
+            netAmount: it.taxable_amount,
+            taxAmount: it.tax_total,
+            grossAmount: it.line_total,
+            taxes: itemTaxes
+          };
+        });
+
+        const fiscalDoc = this.fiscalRepo.createFiscalDocument({
           organizationId: dto.organizationId,
           branchId: dto.branchId,
           saleId,
@@ -268,8 +342,11 @@ export class SaleService {
           taxTotal: calculation.taxTotal.minorUnits,
           grandTotal: calculation.grandTotal.minorUnits,
           roundingMode: calculation.roundingMode,
-          roundingDelta: calculation.roundingDelta.minorUnits
+          roundingDelta: calculation.roundingDelta.minorUnits,
+          items: fiscalItems
         });
+
+        this.fiscalRepo.enqueueFiscalSubmission(fiscalDoc.id, saleId);
       }
 
       // 11. Outbox Event
@@ -483,12 +560,83 @@ export class SaleService {
         documentNumber: formattedDocumentNumber,
         saleType: 'RETURN',
         originalSaleId: dto.originalSaleId,
+        customerId: origDetails.sale.customer_id || null,
         calculation,
         businessDate: shift.business_date,
         receiptProfileSnapshot: { returnDocument: formattedDocumentNumber, originalDocument: origDetails.sale.document_number },
         payments: processedRefunds,
         cogsAssignments
       });
+
+      // Record credit ledger entries for returns credited back to customer account
+      for (const p of dto.refundPayments) {
+        const method = this.orgRepo.getPaymentMethodById(p.paymentMethodId);
+        if (method?.method_type === 'CREDIT' && origDetails.sale.customer_id) {
+          const cRepo = this.customerRepo || new CustomerRepository(this.db);
+          cRepo.recordLedgerEntry({
+            organizationId: dto.organizationId,
+            customerId: origDetails.sale.customer_id,
+            entryType: 'RETURN_CREDIT',
+            direction: 'CREDIT',
+            amount: p.amountAppliedMinor,
+            sourceType: 'RETURN',
+            sourceId: returnSaleId,
+            notes: `Return #${formattedDocumentNumber}`,
+            createdBy: dto.userId
+          });
+        }
+      }
+
+      // Fiscal document for Return (CREDIT_NOTE)
+      if (org && org.fiscal_mode !== 'OFF') {
+        const origFiscal = this.fiscalRepo.getBySaleId(dto.originalSaleId);
+        const fiscalItems = returnWithDetails.items.map((it, idx) => {
+          const calcLine = calculation.lines[idx];
+          const itemTaxes = (calcLine?.taxes || []).map(t => ({
+            taxCode: t.taxCodeSnapshot,
+            taxName: t.taxNameSnapshot,
+            rateBasisPoints: t.rateBasisPoints,
+            taxBase: t.taxBase.minorUnits,
+            taxAmount: t.taxAmount.minorUnits,
+            calculationOrder: t.calculationOrder
+          }));
+
+          return {
+            saleItemId: it.id,
+            lineNumber: it.line_number,
+            productCode: it.sku_snapshot || null,
+            productName: it.product_name_snapshot,
+            unitCode: it.unit_name_snapshot || 'EA',
+            quantity: it.quantity,
+            unitPrice: it.unit_price,
+            discountAmount: it.discount_amount,
+            netAmount: it.taxable_amount,
+            taxAmount: it.tax_total,
+            grossAmount: it.line_total,
+            taxes: itemTaxes
+          };
+        });
+
+        const fiscalDoc = this.fiscalRepo.createFiscalDocument({
+          organizationId: dto.organizationId,
+          branchId: dto.branchId,
+          saleId: returnSaleId,
+          channel: org.fiscal_mode === 'E_INVOICE' ? 'E_INVOICE' : 'E_RECEIPT',
+          documentKind: 'CREDIT_NOTE',
+          originalFiscalDocumentId: origFiscal?.id || null,
+          sellerSnapshot: { returnDocument: formattedDocumentNumber, originalDocument: origDetails.sale.document_number },
+          buyerSnapshot: { customerType: 'B2C' },
+          subtotal: calculation.subtotal.minorUnits,
+          discountTotal: calculation.discountTotal.minorUnits,
+          taxTotal: calculation.taxTotal.minorUnits,
+          grandTotal: calculation.grandTotal.minorUnits,
+          roundingMode: calculation.roundingMode,
+          roundingDelta: calculation.roundingDelta.minorUnits,
+          items: fiscalItems
+        });
+
+        this.fiscalRepo.enqueueFiscalSubmission(fiscalDoc.id, returnSaleId);
+      }
 
       // Audit Log
       this.auditRepo.append({

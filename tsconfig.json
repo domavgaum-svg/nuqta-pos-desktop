@@ -3,15 +3,15 @@
     "target": "ES2022",
     "module": "CommonJS",
     "moduleResolution": "node",
-    "outDir": "./dist",
-    "rootDir": "./src",
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "declaration": true,
-    "sourceMap": true
+    "sourceMap": true,
+    "jsx": "react-jsx",
+    "noEmit": true
   },
   "include": [
     "src/core/**/*",
@@ -20,7 +20,8 @@
     "src/infrastructure/**/*",
     "src/transport/**/*",
     "src/host/**/*",
-    "src/electron/**/*"
+    "src/electron/**/*",
+    "tests/**/*"
   ],
   "exclude": [
     "src/ui/**/*",

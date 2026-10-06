@@ -2,12 +2,14 @@ import https from 'node:https';
 import { TLSSocket } from 'node:tls';
 import { AppError } from '../../core/errors/app-error.js';
 import { ErrorCodes } from '../../core/errors/codes.js';
+import { StationCredentialStore } from '../../infrastructure/security/station-credential-store.js';
 
 export interface StationClientConfig {
   hostAddress: string;
   hostPort: number;
   pinnedFingerprint: string;
   deviceToken?: string;
+  credentialStore?: StationCredentialStore;
 }
 
 export class StationClient {
@@ -128,6 +130,37 @@ export class StationClient {
     }
 
     this.config.deviceToken = res.data.deviceToken;
+
+    if (this.config.credentialStore) {
+      await this.config.credentialStore.save({
+        deviceId: res.data.deviceId,
+        deviceCode: res.data.deviceId,
+        deviceName: deviceInfo.deviceName,
+        deviceType: (deviceInfo.deviceType || 'POS') as any,
+        deviceToken: res.data.deviceToken,
+        hostAddress: this.config.hostAddress,
+        hostPort: this.config.hostPort,
+        pinnedFingerprint: this.config.pinnedFingerprint,
+        pairedAt: new Date().toISOString()
+      });
+    }
+
     return res.data;
+  }
+
+  public static async fromCredentialStore(
+    credentialStore: StationCredentialStore
+  ): Promise<StationClient | null> {
+    const creds = await credentialStore.load();
+    if (!creds) {
+      return null;
+    }
+    return new StationClient({
+      hostAddress: creds.hostAddress,
+      hostPort: creds.hostPort,
+      pinnedFingerprint: creds.pinnedFingerprint,
+      deviceToken: creds.deviceToken,
+      credentialStore
+    });
   }
 }

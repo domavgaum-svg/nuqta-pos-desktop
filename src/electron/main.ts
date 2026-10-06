@@ -1,11 +1,24 @@
 import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage } from 'electron';
 import path from 'node:path';
 import { HostRuntime } from '../host/runtime.js';
+import { SecureStorage } from '../infrastructure/security/secure-storage.js';
+import { resolveAppPaths } from '../core/config/paths.js';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let hostRuntime: HostRuntime | null = null;
+let secureStorage: SecureStorage | null = null;
 let isQuitting = false;
+
+function getSecureStorage(): SecureStorage {
+  if (!secureStorage) {
+    const paths = resolveAppPaths();
+    secureStorage = new SecureStorage({
+      storageDir: paths.securityDir
+    });
+  }
+  return secureStorage;
+}
 
 async function startHostRuntime(): Promise<void> {
   if (!hostRuntime) {
@@ -117,6 +130,26 @@ ipcMain.handle('get-app-info', async () => {
     platform: process.platform,
     isPackaged: app.isPackaged
   };
+});
+
+ipcMain.handle('secure-storage:diagnostics', async () => {
+  return getSecureStorage().getDiagnostics();
+});
+
+ipcMain.handle('secure-storage:get', async (_event, key: string) => {
+  return getSecureStorage().getSecret(key);
+});
+
+ipcMain.handle('secure-storage:set', async (_event, key: string, value: string) => {
+  return getSecureStorage().setSecret(key, value);
+});
+
+ipcMain.handle('secure-storage:delete', async (_event, key: string) => {
+  return getSecureStorage().deleteSecret(key);
+});
+
+ipcMain.handle('secure-storage:has', async (_event, key: string) => {
+  return getSecureStorage().hasSecret(key);
 });
 
 app.whenReady().then(async () => {
