@@ -8,6 +8,7 @@ import { DatabaseConnection } from '../../src/infrastructure/database/connection
 import { MigrationRunner } from '../../src/infrastructure/database/migration-runner.js';
 import { HealthCheckService } from '../../src/application/system/health-check.service.js';
 import { PersistenceTestService } from '../../src/application/system/persistence-test.service.js';
+import { DevicePairingManager } from '../../src/infrastructure/security/device-pairing.js';
 import { createHttpServer } from '../../src/transport/http/server.js';
 import { ErrorCodes } from '../../src/core/errors/codes.js';
 
@@ -40,11 +41,13 @@ describe('Integration: Host Local API & Loopback Transport', () => {
 
     const healthCheckService = new HealthCheckService(connection, migrationRunner, config);
     const persistenceTestService = new PersistenceTestService(connection);
+    const devicePairingManager = new DevicePairingManager(connection.rawDb);
 
     server = createHttpServer({
       config,
       healthCheckService,
-      persistenceTestService
+      persistenceTestService,
+      devicePairingManager
     });
 
     await server.ready();

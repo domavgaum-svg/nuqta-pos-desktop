@@ -9,6 +9,7 @@ export interface AppPaths {
   dataDir: string;
   logDir: string;
   backupDir: string;
+  securityDir: string;
   dbPath: string;
   installDir: string;
 }
@@ -55,6 +56,7 @@ export function resolveAppPaths(): AppPaths {
   const dataDir = path.join(userDataDir, 'data');
   const logDir = path.join(userDataDir, 'logs');
   const backupDir = path.join(userDataDir, 'backups');
+  const securityDir = path.join(userDataDir, 'security');
   const dbPath = path.join(dataDir, 'pos.db');
 
   // Verify that database is NOT located inside the installation directory!
@@ -72,12 +74,14 @@ export function resolveAppPaths(): AppPaths {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(logDir, { recursive: true });
   fs.mkdirSync(backupDir, { recursive: true });
+  fs.mkdirSync(securityDir, { recursive: true });
 
   return {
     userDataDir,
     dataDir,
     logDir,
     backupDir,
+    securityDir,
     dbPath,
     installDir
   };

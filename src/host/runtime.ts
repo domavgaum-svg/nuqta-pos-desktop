@@ -4,6 +4,8 @@ import { loadAppConfig, AppConfig } from '../core/config/app-config.js';
 import { initializeLogger, getLogger } from '../core/logging/logger.js';
 import { DatabaseConnection } from '../infrastructure/database/connection.js';
 import { MigrationRunner } from '../infrastructure/database/migration-runner.js';
+import { DevicePairingManager } from '../infrastructure/security/device-pairing.js';
+import { ensureHostTlsCredentials, TlsCredentials } from '../infrastructure/security/tls.js';
 import { HealthCheckService } from '../application/system/health-check.service.js';
 import { PersistenceTestService } from '../application/system/persistence-test.service.js';
 import { createHttpServer } from '../transport/http/server.js';
@@ -13,8 +15,11 @@ export class HostRuntime {
   private config: AppConfig;
   private dbConnection: DatabaseConnection | null = null;
   private migrationRunner: MigrationRunner | null = null;
-  private httpServer: FastifyInstance | null = null;
+  private devicePairingManager: DevicePairingManager | null = null;
+  private loopbackServer: FastifyInstance | null = null;
+  private lanServer: FastifyInstance | null = null;
   private isRunning: boolean = false;
+  private tlsCredentials: TlsCredentials | null = null;
 
   constructor(customConfig?: Partial<AppConfig>) {
     this.config = loadAppConfig(customConfig);
@@ -22,6 +27,13 @@ export class HostRuntime {
 
   public getConfig(): AppConfig {
     return this.config;
+  }
+
+  public getDevicePairingManager(): DevicePairingManager {
+    if (!this.devicePairingManager) {
+      throw new Error('DevicePairingManager not initialized');
+    }
+    return this.devicePairingManager;
   }
 
   public async start(): Promise<void> {
@@ -41,38 +53,87 @@ export class HostRuntime {
     const schemaVersion = this.migrationRunner.runPendingMigrations();
     logger.info({ currentSchemaVersion: schemaVersion }, 'Database migrations completed');
 
-    // 4. Instantiate Application Services
+    // 4. Initialize Device Pairing Manager
+    this.devicePairingManager = new DevicePairingManager(this.dbConnection.rawDb);
+
+    // 5. Instantiate Application Services
     const healthCheckService = new HealthCheckService(this.dbConnection, this.migrationRunner, this.config);
     const persistenceTestService = new PersistenceTestService(this.dbConnection);
 
-    // 5. Create and Start HTTP Transport
-    this.httpServer = createHttpServer({
+    // 6. Handle TLS in Network Mode
+    if (this.config.mode === 'network') {
+      this.tlsCredentials = await ensureHostTlsCredentials(
+        this.config.paths.securityDir,
+        this.config.host.lanAddress
+      );
+      this.config.host.tlsFingerprint = this.tlsCredentials.fingerprint;
+    }
+
+    // 7. Start Loopback HTTP Server (for local Host UI)
+    this.loopbackServer = createHttpServer({
       config: this.config,
       healthCheckService,
-      persistenceTestService
+      persistenceTestService,
+      devicePairingManager: this.devicePairingManager
     });
 
-    const bindAddress = this.config.host.bindAddress;
-    const port = this.config.host.port;
-
-    await this.httpServer.listen({
-      port,
-      host: bindAddress
+    await this.loopbackServer.listen({
+      port: this.config.host.port,
+      host: this.config.host.bindAddress // 127.0.0.1
     });
 
-    const actualPort = (this.httpServer.server.address() as { port: number })?.port || port;
-    this.config.host.port = actualPort;
+    const actualLoopbackPort = (this.loopbackServer.server.address() as { port: number })?.port || this.config.host.port;
+    this.config.host.port = actualLoopbackPort;
 
-    // 6. Write runtime info file so Host UI can discover the running Host Runtime
+    // 8. If Network Mode, start LAN HTTPS Server
+    if (this.config.mode === 'network' && this.tlsCredentials) {
+      this.lanServer = createHttpServer(
+        {
+          config: this.config,
+          healthCheckService,
+          persistenceTestService,
+          devicePairingManager: this.devicePairingManager
+        },
+        {
+          https: {
+            cert: this.tlsCredentials.cert,
+            key: this.tlsCredentials.key
+          }
+        }
+      );
+
+      await this.lanServer.listen({
+        port: this.config.host.lanPort,
+        host: this.config.host.lanAddress
+      });
+
+      const actualLanPort = (this.lanServer.server.address() as { port: number })?.port || this.config.host.lanPort;
+      this.config.host.lanPort = actualLanPort;
+
+      logger.info(
+        {
+          lanAddress: this.config.host.lanAddress,
+          lanPort: actualLanPort,
+          tlsFingerprint: this.tlsCredentials.fingerprint
+        },
+        'LAN HTTPS server listening with pinned self-signed certificate'
+      );
+    }
+
+    // 9. Write runtime info file so Host UI / local tools can discover runtime
     const runtimeInfoPath = path.join(this.config.paths.userDataDir, 'runtime-info.json');
     fs.writeFileSync(
       runtimeInfoPath,
       JSON.stringify(
         {
           pid: process.pid,
-          port: actualPort,
-          bindAddress,
+          mode: this.config.mode,
+          port: actualLoopbackPort,
+          bindAddress: this.config.host.bindAddress,
+          lanAddress: this.config.host.lanAddress,
+          lanPort: this.config.host.lanPort,
           loopbackSecret: this.config.host.loopbackSecret,
+          tlsFingerprint: this.config.host.tlsFingerprint || null,
           startedAt: new Date().toISOString(),
           version: this.config.version
         },
@@ -84,11 +145,10 @@ export class HostRuntime {
     this.isRunning = true;
     logger.info(
       {
-        port: actualPort,
-        bindAddress,
-        runtimeInfoPath
+        loopbackPort: actualLoopbackPort,
+        mode: this.config.mode
       },
-      'Host Runtime successfully started and listening'
+      'Host Runtime successfully started'
     );
   }
 
@@ -107,9 +167,14 @@ export class HostRuntime {
       // ignore
     }
 
-    if (this.httpServer) {
-      await this.httpServer.close();
-      this.httpServer = null;
+    if (this.lanServer) {
+      await this.lanServer.close();
+      this.lanServer = null;
+    }
+
+    if (this.loopbackServer) {
+      await this.loopbackServer.close();
+      this.loopbackServer = null;
     }
 
     if (this.dbConnection) {

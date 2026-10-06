@@ -1,1 +1,0 @@
-{"version":3,"file":"loopback-auth.d.ts","sourceRoot":"","sources":["loopback-auth.ts"],"names":[],"mappings":"AAGA,qBAAa,qBAAqB;IAChC,OAAO,CAAC,QAAQ,CAAC,cAAc,CAAS;gBAE5B,cAAc,EAAE,MAAM;IAI3B,cAAc,CAAC,cAAc,CAAC,EAAE,MAAM,GAAG,OAAO;CAmBxD"}
