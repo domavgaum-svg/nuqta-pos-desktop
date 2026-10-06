@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import Database from 'better-sqlite3';
 import { getLogger } from '../../core/logging/logger.js';
 import { AppError } from '../../core/errors/app-error.js';
@@ -45,7 +47,10 @@ export class MigrationRunner {
     return row?.max_version ?? 0;
   }
 
-  public runPendingMigrations(migrations: Migration[] = this.defaultMigrations): number {
+  public runPendingMigrations(
+    migrations: Migration[] = this.defaultMigrations,
+    options?: { backupBeforeMigrate?: boolean; backupDestinationPath?: string }
+  ): number {
     const logger = getLogger();
     this.ensureMigrationsTable();
 
@@ -61,6 +66,33 @@ export class MigrationRunner {
       return this.getCurrentVersion();
     }
 
+    // Architecture Section 26: Pre-migration safety backup
+    if (options?.backupBeforeMigrate && options.backupDestinationPath) {
+      logger.info({ backupPath: options.backupDestinationPath }, 'Creating verified safety backup prior to running migrations');
+      const destDir = path.dirname(options.backupDestinationPath);
+      if (!fs.existsSync(destDir)) {
+        fs.mkdirSync(destDir, { recursive: true });
+      }
+      // Execute synchronous VACUUM INTO for consistent pre-migration snapshot
+      const escapedPath = options.backupDestinationPath.replace(/'/g, "''");
+      this.db.exec(`VACUUM INTO '${escapedPath}'`);
+
+      // Verify integrity of the backup copy
+      const verifyDb = new Database(options.backupDestinationPath, { readonly: true });
+      try {
+        const check = verifyDb.pragma('integrity_check', { simple: true }) as string;
+        if (check !== 'ok') {
+          throw new AppError(
+            `Pre-migration backup integrity check failed: ${check}`,
+            ErrorCodes.DATABASE_INTEGRITY_CHECK_FAILED
+          );
+        }
+      } finally {
+        verifyDb.close();
+      }
+      logger.info({ backupPath: options.backupDestinationPath }, 'Pre-migration safety backup verified successfully');
+    }
+
     logger.info({ pendingCount: pending.length }, 'Applying pending database migrations');
 
     for (const migration of pending) {
@@ -72,6 +104,7 @@ export class MigrationRunner {
           'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)'
         ).run(migration.version, migration.name, new Date().toISOString());
       });
+
 
       try {
         applyTx.immediate();
