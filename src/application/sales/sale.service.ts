@@ -94,11 +94,31 @@ export class SaleService {
 
     // Run everything inside an immediate database transaction
     const executeTx = this.db.transaction(() => {
+      // 1b. Monotonic Clock Verification per Architecture Section 13
+      const latestRecord = this.db.prepare(`
+        SELECT MAX(latest_time) as max_time FROM (
+          SELECT MAX(created_at) as latest_time FROM sales WHERE branch_id = ?
+          UNION ALL
+          SELECT MAX(created_at) as latest_time FROM audit_logs WHERE branch_id = ?
+        )
+      `).get(dto.branchId, dto.branchId) as { max_time: string | null } | undefined;
+
+      const currentTimeIso = new Date().toISOString();
+      if (latestRecord?.max_time && latestRecord.max_time > currentTimeIso) {
+        throw new AppError(
+          `Clock regression detected! System time (${currentTimeIso}) is behind previous recorded transaction (${latestRecord.max_time}). Selling is blocked until clock is synchronized.`,
+          ErrorCodes.CLOCK_REGRESSION_DETECTED,
+          409,
+          { currentTime: currentTimeIso, lastRecordedTime: latestRecord.max_time }
+        );
+      }
+
       // 2. Validate shift
       const shift = this.shiftRepo.getShiftById(dto.shiftId);
       if (!shift || shift.status !== 'OPEN') {
         throw new AppError('An open shift is required to complete a sale', ErrorCodes.VALIDATION_ERROR);
       }
+
 
       // 3. Resolve line inputs and catalog details
       const lineInputs: SaleLineInput[] = dto.items.map((item, idx) => {
@@ -393,8 +413,9 @@ export class SaleService {
       return saleWithDetails;
     });
 
-    return executeTx();
+    return executeTx.immediate();
   }
+
 
   /**
    * Processes a return transaction against an original closed sale.

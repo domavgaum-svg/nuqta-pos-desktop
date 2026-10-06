@@ -45,7 +45,9 @@ export const ErrorCodes = {
 
   // Resources
   NOT_FOUND: 'ERR_NOT_FOUND',
-  CONFLICT: 'ERR_CONFLICT'
+  CONFLICT: 'ERR_CONFLICT',
+  CLOCK_REGRESSION_DETECTED: 'ERR_CLOCK_REGRESSION_DETECTED'
 } as const;
+
 
 export type ErrorCode = typeof ErrorCodes[keyof typeof ErrorCodes];
