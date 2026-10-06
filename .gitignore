@@ -1,0 +1,9 @@
+node_modules/
+dist/
+release/
+*.log
+.env
+.dev-data/
+*.db
+*.db-wal
+*.db-shm

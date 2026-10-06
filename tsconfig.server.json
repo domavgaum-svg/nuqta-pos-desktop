@@ -1,0 +1,23 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": "./dist",
+    "rootDir": "./src"
+  },
+  "include": [
+    "src/core/**/*",
+    "src/domain/**/*",
+    "src/application/**/*",
+    "src/infrastructure/**/*",
+    "src/transport/**/*",
+    "src/host/**/*"
+  ],
+  "exclude": [
+    "src/ui/**/*",
+    "src/electron/**/*",
+    "node_modules",
+    "dist"
+  ]
+}

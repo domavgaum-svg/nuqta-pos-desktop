@@ -1,0 +1,46 @@
+{
+  "name": "pos-platform",
+  "version": "0.1.0",
+  "description": "Local-First Production-Grade POS Platform",
+  "private": true,
+  "main": "dist/electron/main.js",
+  "scripts": {
+    "clean": "rimraf dist release",
+    "build:server": "tsc -p tsconfig.json",
+    "build:ui": "vite build",
+    "build": "npm run clean && npm run build:server && npm run build:ui",
+    "start:host": "node dist/host/runtime.js",
+    "dev:ui": "vite",
+    "dev:server": "tsc -p tsconfig.json --watch",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "package": "npm run build && electron-builder --win --x64 --dir",
+    "package:installer": "npm run build && electron-builder --win --x64"
+  },
+  "dependencies": {
+    "@fastify/cors": "^10.0.2",
+    "better-sqlite3": "^13.0.3",
+    "fastify": "^5.2.1",
+    "pino": "^9.6.0",
+    "pino-pretty": "^13.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.13.5",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^35.7.5",
+    "electron-builder": "^25.1.8",
+    "rimraf": "^6.0.1",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.5"
+  }
+}

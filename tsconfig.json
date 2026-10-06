@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "declaration": true,
+    "sourceMap": true
+  },
+  "include": [
+    "src/core/**/*",
+    "src/domain/**/*",
+    "src/application/**/*",
+    "src/infrastructure/**/*",
+    "src/transport/**/*",
+    "src/host/**/*",
+    "src/electron/**/*"
+  ],
+  "exclude": [
+    "src/ui/**/*",
+    "node_modules",
+    "dist"
+  ]
+}

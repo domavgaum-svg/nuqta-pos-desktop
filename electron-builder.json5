@@ -1,0 +1,40 @@
+{
+  appId: "com.posplatform.host",
+  productName: "POS Platform",
+  npmRebuild: false,
+  directories: {
+    output: "release",
+    buildResources: "resources"
+  },
+  files: [
+    "dist/**/*",
+    "package.json",
+    "!node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}",
+    "!node_modules/*/{test,__tests__,tests,powered-test,example,examples}",
+    "!node_modules/*.d.ts",
+    "!node_modules/.bin"
+  ],
+  asar: true,
+  asarUnpack: [
+    "**/*.node",
+    "**/better-sqlite3/**"
+  ],
+  win: {
+    target: [
+      {
+        target: "dir",
+        arch: ["x64"]
+      },
+      {
+        target: "nsis",
+        arch: ["x64"]
+      }
+    ]
+  },
+  nsis: {
+    oneClick: false,
+    perMachine: false,
+    allowToChangeInstallationDirectory: true,
+    deleteAppDataOnUninstall: false
+  }
+}
