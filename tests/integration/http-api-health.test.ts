@@ -76,7 +76,7 @@ describe('Integration: Host Local API & Loopback Transport', () => {
     expect(body.database.pragmas.journalMode).toBe('wal');
     expect(body.database.pragmas.foreignKeys).toBe(true);
     expect(body.database.pragmas.synchronous).toBe('FULL');
-    expect(body.database.schemaVersion).toBe(1);
+    expect(body.database.schemaVersion).toBe(2);
     expect(body.database.integrityCheck).toBe('ok');
   });
 
