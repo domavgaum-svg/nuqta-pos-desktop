@@ -80,6 +80,23 @@ declare module 'fastify' {
 }
 
 export function createHttpServer(deps: HttpServerDependencies, serverOptions?: { https?: { cert: string; key: string } }): FastifyInstance {
+  const isProduction = process.env.NODE_ENV === 'production';
+  let isPackaged = process.env.POS_PACKAGED === 'true';
+  if (!isPackaged && typeof process !== 'undefined') {
+    try {
+      if ((process as any).versions?.electron && typeof require !== 'undefined') {
+        const electron = require('electron');
+        if (electron?.app?.isPackaged) {
+          isPackaged = true;
+        }
+      }
+    } catch {}
+  }
+
+  if (deps.mockSession && (isProduction || isPackaged)) {
+    throw new Error('mockSession is strictly forbidden when packaged or in production environment');
+  }
+
   const logger = getLogger();
   const app = fastify({
     logger: false,

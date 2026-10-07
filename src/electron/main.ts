@@ -5,6 +5,15 @@ import { HostRuntime } from '../host/runtime.js';
 import { SecureStorage } from '../infrastructure/security/secure-storage.js';
 import { resolveAppPaths } from '../core/config/paths.js';
 
+import { configureRemoteDebugging } from './remote-debugging.js';
+
+// Production guard: remote debugging is never enabled in production/packaged builds
+configureRemoteDebugging(app.commandLine, app.isPackaged);
+
+if (app.isPackaged) {
+  process.env.POS_PACKAGED = 'true';
+}
+
 // Enforce directory isolation early before app.whenReady() so Chromium internal storage respects POS_DATA_DIR
 const appPaths = resolveAppPaths();
 try {

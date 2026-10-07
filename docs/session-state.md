@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-10-07  
 **Branch:** `checkpoint/pre-audit`  
-**Current State:** Step 1 (Financial Correctness) Completed. Proceeding to Step 2.
+**Current State:** Step 2 (Production Guards) Completed. Proceeding to Step 3.
 
 ---
 
@@ -100,4 +100,20 @@ This document tracks work state across engineering sessions against `docs/AGENT_
   - Integration tests in `tests/integration/pos-core-api.test.ts` (3 tests).
   - Updated `tests/integration/phase1-sales-and-operations.test.ts`.
   - Typecheck passed (0 errors); 56/56 test files passed, 277/277 tests passed.
+
+---
+
+## 4. Production Guards & Security Verification (STEP 2)
+- **Startup Guard for mockSession:**
+  - Modified `createHttpServer` in [src/transport/http/server.ts](file:///h:/AITTTTTTTTT/src/transport/http/server.ts) to throw at startup if `deps.mockSession` is provided while `NODE_ENV === 'production'` or `POS_PACKAGED === 'true'` (or Electron `app.isPackaged`).
+- **Remote Debugging Guard in Electron:**
+  - Created [src/electron/remote-debugging.ts](file:///h:/AITTTTTTTTT/src/electron/remote-debugging.ts) with `configureRemoteDebugging`.
+  - Wired into [src/electron/main.ts](file:///h:/AITTTTTTTTT/src/electron/main.ts) so remote debugging is strictly blocked when packaged or in production environments. Even if test environment variables (`POS_TEST_REMOTE_DEBUG=1` or `POS_ALLOW_REMOTE_DEBUG=1`) are present, they are strictly ignored in packaged builds.
+- **Credential & Route Auth Contract Verification:**
+  - Verified no default users, PINs, or passwords exist in migrations or freshly created databases.
+  - Verified every non-public route dynamically returns 401 without an active session (in `tests/integration/security-auth-contracts.test.ts`).
+- **Tests Added & Verified:**
+  - Added [tests/unit/production-guards.test.ts](file:///h:/AITTTTTTTTT/tests/unit/production-guards.test.ts) (9 tests covering mockSession rejection, remote debugging guard in all permutations, and clean database zero-user verification).
+  - Typecheck passed (0 errors); 57/57 test files passed, 286/286 tests passed.
+
 
