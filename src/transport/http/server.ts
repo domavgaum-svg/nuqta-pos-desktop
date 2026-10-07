@@ -152,7 +152,9 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
       url === '/api/v1/auth/login' ||
       url === '/api/v1/auth/unlock' ||
       url === '/api/v1/auth/switch-user' ||
-      url === '/api/v1/auth/manager-approval'
+      url === '/api/v1/auth/manager-approval' ||
+      url === '/api/v1/system/first-run-status' ||
+      url === '/api/v1/system/setup-owner'
     ) {
       return;
     }
@@ -335,6 +337,39 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     return { diagnostics };
   });
 
+  // First Run Status & Setup Owner Flow (mandated by Item 6)
+  app.get('/api/v1/system/first-run-status', async () => {
+    let userCount = 0;
+    if (deps.identityService) {
+      userCount = deps.identityService.getUserCount();
+    }
+    return {
+      isFirstRun: userCount === 0,
+      userCount
+    };
+  });
+
+  app.post('/api/v1/system/setup-owner', async (request: FastifyRequest<{
+    Body: {
+      organizationId?: string;
+      username: string;
+      displayName: string;
+      pin: string;
+    };
+  }>, reply) => {
+    if (!deps.identityService) {
+      throw new AppError('IdentityService is not available', ErrorCodes.INTERNAL_ERROR, 500);
+    }
+    const { organizationId, username, displayName, pin } = request.body || {};
+    const owner = await deps.identityService.setupOwner({
+      organizationId,
+      username,
+      displayName,
+      pin
+    });
+    reply.status(201).send({ success: true, owner });
+  });
+
   // Backup & Recovery: List backups
   app.get('/api/v1/system/backups', async () => {
     if (!deps.backupRestoreService) {
@@ -357,12 +392,12 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
 
   // Backup & Recovery: Restore from backup
   app.post('/api/v1/system/backups/restore', async (request: FastifyRequest<{
-    Body: { backupId: string };
+    Body: { backupId?: string; backupFile?: string };
   }>) => {
     if (!deps.backupRestoreService) {
       throw new AppError('BackupRestoreService is not configured', ErrorCodes.INTERNAL_ERROR, 500);
     }
-    const { backupId } = request.body || {};
+    const backupId = request.body?.backupId || request.body?.backupFile?.replace('.db', '');
     if (!backupId || typeof backupId !== 'string') {
       throw new AppError('backupId is required', ErrorCodes.VALIDATION_FAILED, 400);
     }
@@ -2247,34 +2282,6 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     return result;
   });
 
-  // System Backup & Restore Endpoints
-  app.get('/api/v1/system/backups', async () => {
-    if (!deps.backupRestoreService) {
-      throw new AppError('BackupRestoreService is not available', ErrorCodes.INTERNAL_ERROR, 500);
-    }
-    const backups = await deps.backupRestoreService.listBackups();
-    return { backups };
-  });
-
-  app.post('/api/v1/system/backups', async (request: FastifyRequest<{ Body: { label?: string } }>, reply) => {
-    if (!deps.backupRestoreService) {
-      throw new AppError('BackupRestoreService is not available', ErrorCodes.INTERNAL_ERROR, 500);
-    }
-    const backup = await deps.backupRestoreService.createBackup(request.body?.label);
-    reply.status(201).send({ success: true, backup });
-  });
-
-  app.post('/api/v1/system/backups/restore', async (request: FastifyRequest<{ Body: { backupId?: string; backupFile?: string } }>) => {
-    if (!deps.backupRestoreService) {
-      throw new AppError('BackupRestoreService is not available', ErrorCodes.INTERNAL_ERROR, 500);
-    }
-    const backupId = request.body?.backupId || request.body?.backupFile?.replace('.db', '');
-    if (!backupId) {
-      throw new AppError('backupId is required', ErrorCodes.VALIDATION_FAILED, 400);
-    }
-    const result = await deps.backupRestoreService.restoreBackup(backupId);
-    return { success: true, result };
-  });
 
   // 7. Persistence test endpoints (Protected)
   app.post('/api/v1/test/persistence', async (request: FastifyRequest<{ Body: { value?: string } }>, reply) => {

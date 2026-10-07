@@ -182,7 +182,7 @@ export class PurchasingService {
       });
     });
 
-    receiveTx();
+    receiveTx.immediate();
 
     const updated = this.purchasingRepo.getPurchaseById(dto.purchaseId);
     if (!updated) {

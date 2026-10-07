@@ -21,11 +21,32 @@ export class DatabaseConnection {
     this.dbPath = dbPath;
   }
 
+  private dbProxy: Database.Database | null = null;
+  private readDbProxy: Database.Database | null = null;
+
   get rawDb(): Database.Database {
-    if (!this.db) {
-      throw new AppError('Database is not initialized', ErrorCodes.DATABASE_INITIALIZATION_FAILED);
+    if (!this.dbProxy) {
+      this.dbProxy = new Proxy({} as Database.Database, {
+        get: (_target, prop) => {
+          if (!this.db) {
+            throw new AppError('Database is not initialized', ErrorCodes.DATABASE_INITIALIZATION_FAILED);
+          }
+          const val = (this.db as any)[prop];
+          if (typeof val === 'function') {
+            return val.bind(this.db);
+          }
+          return val;
+        },
+        set: (_target, prop, value) => {
+          if (!this.db) {
+            throw new AppError('Database is not initialized', ErrorCodes.DATABASE_INITIALIZATION_FAILED);
+          }
+          (this.db as any)[prop] = value;
+          return true;
+        }
+      });
     }
-    return this.db;
+    return this.dbProxy;
   }
 
   /**
@@ -33,6 +54,27 @@ export class DatabaseConnection {
    * Used for reports and analytical queries so reads never lock the serialized writer.
    */
   get readDb(): Database.Database {
+    if (!this.readDbProxy) {
+      this.readDbProxy = new Proxy({} as Database.Database, {
+        get: (_target, prop) => {
+          const active = this.getOrCreateReadDb();
+          const val = (active as any)[prop];
+          if (typeof val === 'function') {
+            return val.bind(active);
+          }
+          return val;
+        },
+        set: (_target, prop, value) => {
+          const active = this.getOrCreateReadDb();
+          (active as any)[prop] = value;
+          return true;
+        }
+      });
+    }
+    return this.readDbProxy;
+  }
+
+  private getOrCreateReadDb(): Database.Database {
     if (!this.readOnlyDb) {
       if (!this.db) {
         throw new AppError('Database is not initialized', ErrorCodes.DATABASE_INITIALIZATION_FAILED);

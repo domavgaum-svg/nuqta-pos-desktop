@@ -5,6 +5,14 @@ import { HostRuntime } from '../host/runtime.js';
 import { SecureStorage } from '../infrastructure/security/secure-storage.js';
 import { resolveAppPaths } from '../core/config/paths.js';
 
+// Enforce directory isolation early before app.whenReady() so Chromium internal storage respects POS_DATA_DIR
+const appPaths = resolveAppPaths();
+try {
+  app.setPath('userData', appPaths.userDataDir);
+} catch {
+  // Can fail in unit test environments without full Electron app lifecycle
+}
+
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let hostRuntime: HostRuntime | null = null;

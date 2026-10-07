@@ -217,6 +217,33 @@ export class IdentityService {
     return permissions.includes(permissionCode) || permissions.includes('SETTINGS_MANAGE');
   }
 
+  public getUserCount(organizationId?: string): number {
+    const orgId = organizationId || 'org_default';
+    return this.userRepo.listUsers(orgId).length;
+  }
+
+  public async setupOwner(dto: {
+    organizationId?: string;
+    username: string;
+    displayName: string;
+    pin: string;
+  }): Promise<UserSummaryDto> {
+    const orgId = dto.organizationId || 'org_default';
+    const count = this.getUserCount(orgId);
+    if (count > 0) {
+      throw new AppError('First-run setup has already been completed. Owner account already exists.', ErrorCodes.CONFLICT, 409);
+    }
+    const adminRole = this.roleRepo.getRoleByName(orgId, 'Administrator');
+    const roleIds = adminRole ? [adminRole.id] : [];
+    return this.createUser({
+      organizationId: orgId,
+      username: dto.username,
+      displayName: dto.displayName,
+      pin: dto.pin,
+      roleIds
+    });
+  }
+
   private validatePinPolicy(pin: string): void {
     if (!pin || typeof pin !== 'string') {
       throw new AppError('PIN must be a non-empty string', ErrorCodes.VALIDATION_FAILED, 400);

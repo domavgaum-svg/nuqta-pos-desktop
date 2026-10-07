@@ -57,41 +57,45 @@ export class ShiftRepository {
     openingCash: Money;
     businessDate: string;
   }): ShiftRow {
-    const existing = this.getActiveShift(params.deviceId);
-    if (existing) {
-      throw new AppError('An open shift already exists for this device', ErrorCodes.VALIDATION_ERROR);
-    }
+    const tx = this.db.transaction(() => {
+      const existing = this.getActiveShift(params.deviceId);
+      if (existing) {
+        throw new AppError('An open shift already exists for this device', ErrorCodes.VALIDATION_ERROR);
+      }
 
-    const id = generateUuid();
-    const now = new Date().toISOString();
+      const id = generateUuid();
+      const now = new Date().toISOString();
 
-    this.db.prepare(`
-      INSERT INTO shifts (
-        id, branch_id, device_id, user_id, opening_cash, status, opened_at, business_date
-      ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?)
-    `).run(
-      id,
-      params.branchId,
-      params.deviceId,
-      params.userId,
-      params.openingCash.minorUnits,
-      now,
-      params.businessDate
-    );
+      this.db.prepare(`
+        INSERT INTO shifts (
+          id, branch_id, device_id, user_id, opening_cash, status, opened_at, business_date
+        ) VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?)
+      `).run(
+        id,
+        params.branchId,
+        params.deviceId,
+        params.userId,
+        params.openingCash.minorUnits,
+        now,
+        params.businessDate
+      );
 
-    // Record opening float cash movement
-    this.recordCashMovement({
-      branchId: params.branchId,
-      deviceId: params.deviceId,
-      shiftId: id,
-      userId: params.userId,
-      movementType: 'OPENING_FLOAT',
-      amount: params.openingCash,
-      notes: 'Initial register opening float',
-      createdBy: params.userId
+      // Record opening float cash movement
+      this.recordCashMovement({
+        branchId: params.branchId,
+        deviceId: params.deviceId,
+        shiftId: id,
+        userId: params.userId,
+        movementType: 'OPENING_FLOAT',
+        amount: params.openingCash,
+        notes: 'Initial register opening float',
+        createdBy: params.userId
+      });
+
+      return this.getShiftById(id)!;
     });
 
-    return this.getShiftById(id)!;
+    return tx.immediate();
   }
 
   recordCashMovement(params: {
@@ -106,30 +110,34 @@ export class ShiftRepository {
     notes?: string | null;
     createdBy: string;
   }): CashMovementRow {
-    const id = generateUuid();
-    const now = new Date().toISOString();
+    const tx = this.db.transaction(() => {
+      const id = generateUuid();
+      const now = new Date().toISOString();
 
-    this.db.prepare(`
-      INSERT INTO cash_movements (
-        id, branch_id, device_id, shift_id, user_id, movement_type,
-        amount, source_type, source_id, notes, created_at, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      params.branchId,
-      params.deviceId,
-      params.shiftId,
-      params.userId,
-      params.movementType,
-      params.amount.minorUnits,
-      params.sourceType || null,
-      params.sourceId || null,
-      params.notes || null,
-      now,
-      params.createdBy
-    );
+      this.db.prepare(`
+        INSERT INTO cash_movements (
+          id, branch_id, device_id, shift_id, user_id, movement_type,
+          amount, source_type, source_id, notes, created_at, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        params.branchId,
+        params.deviceId,
+        params.shiftId,
+        params.userId,
+        params.movementType,
+        params.amount.minorUnits,
+        params.sourceType || null,
+        params.sourceId || null,
+        params.notes || null,
+        now,
+        params.createdBy
+      );
 
-    return this.db.prepare(`SELECT * FROM cash_movements WHERE id = ?`).get(id) as CashMovementRow;
+      return this.db.prepare(`SELECT * FROM cash_movements WHERE id = ?`).get(id) as CashMovementRow;
+    });
+
+    return tx.immediate();
   }
 
   /**
@@ -152,34 +160,38 @@ export class ShiftRepository {
     actualCash: Money;
     closedBy: string;
   }): ShiftRow {
-    const shift = this.getShiftById(params.shiftId);
-    if (!shift || shift.status !== 'OPEN') {
-      throw new AppError('Shift is not open or not found', ErrorCodes.VALIDATION_ERROR);
-    }
+    const tx = this.db.transaction(() => {
+      const shift = this.getShiftById(params.shiftId);
+      if (!shift || shift.status !== 'OPEN') {
+        throw new AppError('Shift is not open or not found', ErrorCodes.VALIDATION_ERROR);
+      }
 
-    const expectedCash = this.reconstructExpectedCash(params.shiftId);
-    const difference = params.actualCash.subtract(expectedCash);
-    const now = new Date().toISOString();
+      const expectedCash = this.reconstructExpectedCash(params.shiftId);
+      const difference = params.actualCash.subtract(expectedCash);
+      const now = new Date().toISOString();
 
-    this.db.prepare(`
-      UPDATE shifts
-      SET
-        status = 'CLOSED',
-        expected_cash = ?,
-        actual_cash = ?,
-        difference = ?,
-        closed_at = ?,
-        closed_by = ?
-      WHERE id = ?
-    `).run(
-      expectedCash.minorUnits,
-      params.actualCash.minorUnits,
-      difference.minorUnits,
-      now,
-      params.closedBy,
-      params.shiftId
-    );
+      this.db.prepare(`
+        UPDATE shifts
+        SET
+          status = 'CLOSED',
+          expected_cash = ?,
+          actual_cash = ?,
+          difference = ?,
+          closed_at = ?,
+          closed_by = ?
+        WHERE id = ?
+      `).run(
+        expectedCash.minorUnits,
+        params.actualCash.minorUnits,
+        difference.minorUnits,
+        now,
+        params.closedBy,
+        params.shiftId
+      );
 
-    return this.getShiftById(params.shiftId)!;
+      return this.getShiftById(params.shiftId)!;
+    });
+
+    return tx.immediate();
   }
 }

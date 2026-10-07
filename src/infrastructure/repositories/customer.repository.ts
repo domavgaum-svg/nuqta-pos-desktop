@@ -223,7 +223,7 @@ export class CustomerRepository {
       `).get(entryId) as CustomerLedgerRow;
 
       return { entry: createdEntry, newBalance };
-    })();
+    }).immediate();
   }
 
   getLedger(customerId: string, limit: number = 100): CustomerLedgerRow[] {

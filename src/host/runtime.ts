@@ -516,12 +516,23 @@ export class HostRuntime {
         INSERT OR IGNORE INTO organizations (id, name, currency_code, timezone, business_day_start_time, fiscal_mode, status, created_at, updated_at)
         VALUES (?, 'POS Main Store', 'EGP', 'Africa/Cairo', '00:00:00', 'OFF', 'ACTIVE', ?, ?)
       `).run(orgId, now, now);
-
-      db.prepare(`
-        INSERT OR IGNORE INTO branches (id, organization_id, code, name, status, created_at, updated_at)
-        VALUES ('br_main', ?, 'MAIN', 'Main Store', 'ACTIVE', ?, ?)
-      `).run(orgId, now, now);
     }
+
+    // Ensure default branch
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT OR IGNORE INTO branches (id, organization_id, code, name, status, created_at, updated_at)
+      VALUES ('br_main', ?, 'MAIN', 'Main Store', 'ACTIVE', ?, ?)
+    `).run(orgId, now, now);
+
+    // Ensure default host device
+    db.prepare(`
+      INSERT OR IGNORE INTO devices (
+        id, branch_id, device_code, name, device_type, status, paired_at, created_at, updated_at
+      ) VALUES (
+        'HOST-01', 'br_main', 'HOST-01', 'Host POS Station', 'HOST', 'ACTIVE', ?, ?, ?
+      )
+    `).run(now, now, now);
 
     // 2. Ensure default roles if empty
     const roleCount = (db.prepare('SELECT COUNT(*) as count FROM roles WHERE organization_id = ?').get(orgId) as { count: number }).count;
@@ -560,32 +571,8 @@ export class HostRuntime {
       }
     }
 
-    // 3. Ensure default admin user if no users exist
-    const userCount = (db.prepare('SELECT COUNT(*) as count FROM users WHERE organization_id = ?').get(orgId) as { count: number }).count;
-    if (userCount === 0) {
-      const hasher = new Argon2PasswordHasher();
-      const adminPinHash = await hasher.hashPassword('1234');
-      const cashierPinHash = await hasher.hashPassword('0000');
-      const now = new Date().toISOString();
-
-      db.prepare(`
-        INSERT OR IGNORE INTO users (id, organization_id, username, display_name, pin_hash, status, created_at, updated_at)
-        VALUES ('usr_admin', ?, 'admin', 'System Administrator', ?, 'ACTIVE', ?, ?)
-      `).run(orgId, adminPinHash, now, now);
-
-      db.prepare(`
-        INSERT OR IGNORE INTO user_roles (user_id, role_id) VALUES ('usr_admin', ?)
-      `).run(adminRoleId);
-
-      db.prepare(`
-        INSERT OR IGNORE INTO users (id, organization_id, username, display_name, pin_hash, status, created_at, updated_at)
-        VALUES ('usr_cashier', ?, 'cashier', 'Cashier 1', ?, 'ACTIVE', ?, ?)
-      `).run(orgId, cashierPinHash, now, now);
-
-      db.prepare(`
-        INSERT OR IGNORE INTO user_roles (user_id, role_id) VALUES ('usr_cashier', 'role_cashier')
-      `).run();
-    }
+    // 3. User security: Do NOT seed hardcoded default users or passwords (mandated by Item 6).
+    // Initial owner account must be established via the first-run setup owner flow.
 
     // 4. Ensure payment methods
     const pmCount = (db.prepare('SELECT COUNT(*) as count FROM payment_methods WHERE organization_id = ?').get(orgId) as { count: number }).count;

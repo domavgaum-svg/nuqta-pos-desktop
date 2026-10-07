@@ -107,7 +107,7 @@ export class StockAuditRepository {
       }
     });
 
-    tx();
+    tx.immediate();
   }
 
   getAdjustmentById(id: string): StockAdjustmentWithItems | null {
@@ -212,7 +212,7 @@ export class StockAuditRepository {
       }
     });
 
-    tx();
+    tx.immediate();
   }
 
   getStockCountById(id: string): StockCountWithItems | null {

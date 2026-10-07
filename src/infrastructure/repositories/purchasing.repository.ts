@@ -97,7 +97,7 @@ export class PurchasingRepository {
       }
     });
 
-    tx();
+    tx.immediate();
   }
 
   getPurchaseById(id: string): PurchaseWithItems | null {

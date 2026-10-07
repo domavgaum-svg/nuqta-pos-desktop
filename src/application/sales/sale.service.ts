@@ -690,7 +690,7 @@ export class SaleService {
       return returnWithDetails;
     });
 
-    return executeTx();
+    return executeTx.immediate();
   }
 
   /**
@@ -780,6 +780,6 @@ export class SaleService {
       });
     });
 
-    executeTx();
+    executeTx.immediate();
   }
 }

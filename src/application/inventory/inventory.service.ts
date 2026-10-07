@@ -180,7 +180,7 @@ export class InventoryService {
     };
 
     if (this.db) {
-      this.db.transaction(runner)();
+      this.db.transaction(runner).immediate();
     } else {
       runner();
     }
@@ -340,7 +340,7 @@ export class InventoryService {
     };
 
     if (this.db) {
-      this.db.transaction(runner)();
+      this.db.transaction(runner).immediate();
     } else {
       runner();
     }

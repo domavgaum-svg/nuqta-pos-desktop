@@ -7,6 +7,7 @@ import { BusinessModulesAdmin } from './components/admin/BusinessModulesAdmin';
 import { ReportsAdmin } from './components/admin/ReportsAdmin';
 import { FiscalAdmin } from './components/admin/FiscalAdmin';
 import { BackupAdmin } from './components/admin/BackupAdmin';
+import { FirstRunWizard } from './components/setup/FirstRunWizard';
 import { HardwareConfiguration } from '../infrastructure/hardware/types';
 import './styles/App.css';
 import './styles/Pos.css';
@@ -111,6 +112,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [isFirstRun, setIsFirstRun] = useState<boolean>(false);
 
   // Entities
   const [users, setUsers] = useState<UserItem[]>([]);
@@ -262,8 +264,19 @@ export default function App() {
 
   async function loadUsers() {
     try {
+      const statusRes = await fetch(`http://127.0.0.1:${runtimeInfo.port}/api/v1/system/first-run-status`);
+      if (statusRes.ok) {
+        const statusData = await statusRes.json();
+        if (statusData.isFirstRun) {
+          setIsFirstRun(true);
+          setUsers([]);
+          return;
+        }
+      }
       const data = await apiFetch('/api/v1/users');
-      setUsers(data.users || []);
+      const loadedUsers = data.users || [];
+      setUsers(loadedUsers);
+      setIsFirstRun(loadedUsers.length === 0);
     } catch (err) {
       console.error('Failed to load users:', err);
     }
@@ -551,6 +564,20 @@ export default function App() {
     if (e.key.length === 1) {
       setScannerKeyTimes(prev => [...prev, now]);
     }
+  }
+
+  if (isFirstRun) {
+    return (
+      <FirstRunWizard
+        apiBaseUrl={`http://127.0.0.1:${runtimeInfo.port}`}
+        lang={lang}
+        onComplete={async (owner) => {
+          setIsFirstRun(false);
+          setSuccessMessage(lang === 'ar' ? `مرحباً ${owner.displayName}، تم إعداد حساب المالك بنجاح!` : `Welcome ${owner.displayName}, owner account created!`);
+          await loadUsers();
+        }}
+      />
+    );
   }
 
   if (mainView === 'pos') {

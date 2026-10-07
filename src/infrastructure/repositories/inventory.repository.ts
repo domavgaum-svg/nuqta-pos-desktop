@@ -58,107 +58,111 @@ export class InventoryRepository {
     createdBy: string;
     policy?: NegativeStockPolicy;
   }): { movementId: string; newBalance: StockBalanceRow } {
-    const now = new Date().toISOString();
-    const movementId = generateUuid();
+    const tx = this.db.transaction(() => {
+      const now = new Date().toISOString();
+      const movementId = generateUuid();
 
-    // Fetch current balance or initialize
-    let currentBalance = this.getBalance(params.branchId, params.variantId);
-    if (!currentBalance) {
-      const balanceId = generateUuid();
-      this.db.prepare(`
-        INSERT INTO stock_balances (id, branch_id, variant_id, quantity_base, average_cost_scaled, updated_at)
-        VALUES (?, ?, ?, 0, NULL, ?)
-      `).run(balanceId, params.branchId, params.variantId, now);
-      currentBalance = {
-        id: balanceId,
-        branch_id: params.branchId,
-        variant_id: params.variantId,
-        quantity_base: 0,
-        average_cost_scaled: null,
-        updated_at: now
-      };
-    }
+      // Fetch current balance or initialize
+      let currentBalance = this.getBalance(params.branchId, params.variantId);
+      if (!currentBalance) {
+        const balanceId = generateUuid();
+        this.db.prepare(`
+          INSERT INTO stock_balances (id, branch_id, variant_id, quantity_base, average_cost_scaled, updated_at)
+          VALUES (?, ?, ?, 0, NULL, ?)
+        `).run(balanceId, params.branchId, params.variantId, now);
+        currentBalance = {
+          id: balanceId,
+          branch_id: params.branchId,
+          variant_id: params.variantId,
+          quantity_base: 0,
+          average_cost_scaled: null,
+          updated_at: now
+        };
+      }
 
-    const currentQty = Quantity.fromScaled(currentBalance.quantity_base, params.quantityBase.scale);
-    const currentAvgCost = currentBalance.average_cost_scaled !== null
-      ? new InventoryCost(BigInt(currentBalance.average_cost_scaled))
-      : null;
+      const currentQty = Quantity.fromScaled(currentBalance.quantity_base, params.quantityBase.scale);
+      const currentAvgCost = currentBalance.average_cost_scaled !== null
+        ? new InventoryCost(BigInt(currentBalance.average_cost_scaled))
+        : null;
 
-    let newQty: Quantity;
-    let newAvgCost: InventoryCost | null = currentAvgCost;
+      let newQty: Quantity;
+      let newAvgCost: InventoryCost | null = currentAvgCost;
 
-    if (params.quantityBase.isPositive()) {
-      // Inbound stock (OPENING, PURCHASE, RETURN, ADJUSTMENT IN)
-      if (params.unitCostScaled) {
-        const result = WeightedAverageCostEngine.calculateNewAverageOnReceipt(
+      if (params.quantityBase.isPositive()) {
+        // Inbound stock (OPENING, PURCHASE, RETURN, ADJUSTMENT IN)
+        if (params.unitCostScaled) {
+          const result = WeightedAverageCostEngine.calculateNewAverageOnReceipt(
+            currentQty,
+            currentAvgCost,
+            params.quantityBase,
+            params.unitCostScaled
+          );
+          newQty = result.newQuantity;
+          newAvgCost = result.newAverageCost;
+        } else {
+          newQty = currentQty.add(params.quantityBase);
+        }
+      } else {
+        // Outbound stock (SALE, DAMAGE, EXPIRED, ADJUSTMENT OUT)
+        const absSoldQty = Quantity.fromScaled(Math.abs(params.quantityBase.scaledValue), params.quantityBase.scale);
+        const result = WeightedAverageCostEngine.calculateCogsForSale(
           currentQty,
           currentAvgCost,
-          params.quantityBase,
-          params.unitCostScaled
+          absSoldQty,
+          params.policy || 'BLOCK'
         );
         newQty = result.newQuantity;
-        newAvgCost = result.newAverageCost;
-      } else {
-        newQty = currentQty.add(params.quantityBase);
+
+        // If stock drops to zero or below, reset average cost
+        if (newQty.scaledValue <= 0) {
+          newAvgCost = null;
+        }
       }
-    } else {
-      // Outbound stock (SALE, DAMAGE, EXPIRED, ADJUSTMENT OUT)
-      const absSoldQty = Quantity.fromScaled(Math.abs(params.quantityBase.scaledValue), params.quantityBase.scale);
-      const result = WeightedAverageCostEngine.calculateCogsForSale(
-        currentQty,
-        currentAvgCost,
-        absSoldQty,
-        params.policy || 'BLOCK'
+
+      // Insert append-only movement
+      this.db.prepare(`
+        INSERT INTO stock_movements (
+          id, organization_id, branch_id, variant_id, movement_type,
+          quantity_base, unit_cost_scaled, cost_total_scaled,
+          source_type, source_id, request_id, created_at, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        movementId,
+        params.organizationId,
+        params.branchId,
+        params.variantId,
+        params.movementType,
+        params.quantityBase.scaledValue,
+        params.unitCostScaled ? Number(params.unitCostScaled.scaledUnits) : null,
+        params.costTotalScaled ? Number(params.costTotalScaled.scaledUnits) : null,
+        params.sourceType,
+        params.sourceId,
+        params.requestId || null,
+        now,
+        params.createdBy
       );
-      newQty = result.newQuantity;
 
-      // If stock drops to zero or below, reset average cost
-      if (newQty.scaledValue <= 0) {
-        newAvgCost = null;
-      }
-    }
+      // Update balance cache
+      const avgCostVal = newAvgCost ? Number(newAvgCost.scaledUnits) : null;
+      this.db.prepare(`
+        UPDATE stock_balances
+        SET quantity_base = ?, average_cost_scaled = ?, updated_at = ?
+        WHERE branch_id = ? AND variant_id = ?
+      `).run(newQty.scaledValue, avgCostVal, now, params.branchId, params.variantId);
 
-    // Insert append-only movement
-    this.db.prepare(`
-      INSERT INTO stock_movements (
-        id, organization_id, branch_id, variant_id, movement_type,
-        quantity_base, unit_cost_scaled, cost_total_scaled,
-        source_type, source_id, request_id, created_at, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      movementId,
-      params.organizationId,
-      params.branchId,
-      params.variantId,
-      params.movementType,
-      params.quantityBase.scaledValue,
-      params.unitCostScaled ? Number(params.unitCostScaled.scaledUnits) : null,
-      params.costTotalScaled ? Number(params.costTotalScaled.scaledUnits) : null,
-      params.sourceType,
-      params.sourceId,
-      params.requestId || null,
-      now,
-      params.createdBy
-    );
+      const updatedBalance: StockBalanceRow = {
+        id: currentBalance.id,
+        branch_id: params.branchId,
+        variant_id: params.variantId,
+        quantity_base: newQty.scaledValue,
+        average_cost_scaled: avgCostVal,
+        updated_at: now
+      };
 
-    // Update balance cache
-    const avgCostVal = newAvgCost ? Number(newAvgCost.scaledUnits) : null;
-    this.db.prepare(`
-      UPDATE stock_balances
-      SET quantity_base = ?, average_cost_scaled = ?, updated_at = ?
-      WHERE branch_id = ? AND variant_id = ?
-    `).run(newQty.scaledValue, avgCostVal, now, params.branchId, params.variantId);
+      return { movementId, newBalance: updatedBalance };
+    });
 
-    const updatedBalance: StockBalanceRow = {
-      id: currentBalance.id,
-      branch_id: params.branchId,
-      variant_id: params.variantId,
-      quantity_base: newQty.scaledValue,
-      average_cost_scaled: avgCostVal,
-      updated_at: now
-    };
-
-    return { movementId, newBalance: updatedBalance };
+    return tx.immediate();
   }
 
   /**

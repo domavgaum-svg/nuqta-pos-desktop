@@ -12,10 +12,16 @@ console.log('Using POS_DATA_DIR:', tempDir);
 const child = spawn(exePath, ['--remote-debugging-port=9222'], {
   env: {
     ...process.env,
-    POS_DATA_DIR: tempDir
+    POS_DATA_DIR: tempDir,
+    ELECTRON_ENABLE_LOGGING: '1'
   },
-  stdio: 'ignore'
+  stdio: ['ignore', 'pipe', 'pipe']
 });
+
+child.stdout.on('data', d => console.log('[STDOUT]', d.toString()));
+child.stderr.on('data', d => console.log('[STDERR]', d.toString()));
+child.on('exit', (code, sig) => console.log('[EXIT]', code, sig));
+
 
 async function run() {
   try {

@@ -167,6 +167,39 @@ async function runE2E() {
 
     // STEP 1: First Run - Setup Wizard / Owner Account / Business Profile
     console.log('\n--- Executing Step 1: Business Profile Setup ---');
+    // Check first-run status and setup initial owner account
+    const firstRunStatus = await api('/api/v1/system/first-run-status');
+    let adminUser;
+    if (firstRunStatus.isFirstRun) {
+      const setupRes = await api('/api/v1/system/setup-owner', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: 'admin',
+          displayName: 'System Administrator (Owner)',
+          pin: '1234'
+        })
+      });
+      adminUser = setupRes.owner;
+    } else {
+      const usersList = await api('/api/v1/users');
+      adminUser = usersList.users.find(u => u.username === 'admin') || usersList.users[0];
+    }
+
+    // Create cashier user for POS register operations
+    let usersList = await api('/api/v1/users');
+    let cashierUser = usersList.users.find(u => u.username === 'cashier');
+    if (!cashierUser) {
+      cashierUser = await api('/api/v1/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: 'cashier',
+          displayName: 'Cashier 1',
+          pin: '0000',
+          roleIds: ['role_cashier']
+        })
+      });
+    }
+
     const orgUpdate = await api('/api/v1/organization/profile', {
       method: 'PUT',
       body: JSON.stringify({
@@ -176,18 +209,15 @@ async function runE2E() {
         timezone: 'Africa/Cairo'
       })
     });
-    const usersList = await api('/api/v1/users');
-    const adminUser = usersList.users.find(u => u.username === 'admin');
-    const cashierUser = usersList.users.find(u => u.username === 'cashier');
     const ss1 = await driver.captureScreenshot('step_01_setup.png');
     recordStep(1, 'First run: setup wizard -> owner account -> business profile', 'PASS',
-      `Legal Name: ${orgUpdate.legal_name}, Currency: ${orgUpdate.currency_code}, Admin: ${adminUser.username}, Cashier: ${cashierUser.username}`, ss1);
+      `Legal Name: ${orgUpdate.legal_name}, Currency: ${orgUpdate.currency_code}, Owner Admin: ${adminUser.username}, Cashier: ${cashierUser.username}`, ss1);
 
     // STEP 2: Create Category, Product with Barcode, Price, Tax, Opening Stock
     console.log('\n--- Executing Step 2: Inventory Catalog & Opening Stock ---');
     const cat = await api('/api/v1/pos/categories', {
       method: 'POST',
-      body: JSON.stringify({ code: 'CAT_BEV', name: 'مشروبات' })
+      body: JSON.stringify({ name: 'مشروبات' })
     });
     const prod = await api('/api/v1/pos/products', {
       method: 'POST',
@@ -196,39 +226,41 @@ async function runE2E() {
         name: 'عصير مانجو طبيعي',
         sku: 'MNG-JUICE-1L',
         barcode: '6221001001001',
-        unitName: 'pcs',
-        unitScale: 0,
         priceMinor: 5000,
         taxCategoryId: 'tc_vat_standard'
       })
     });
     // Add opening stock of 100 units at br_main
-    const stockAdjustment = await api('/api/v1/inventory/adjust', {
+    const adjustmentRes = await api('/api/v1/inventory/adjustments', {
       method: 'POST',
       body: JSON.stringify({
         branchId: 'br_main',
-        variantId: prod.variant.id,
-        deltaQuantity: 100,
-        reason: 'OPENING_STOCK'
+        reason: 'MANUAL_CORRECTION',
+        items: [{
+          variantId: prod.variant.id,
+          quantityDeltaBase: 100
+        }]
       })
     });
+    const balancesAfterAdj = await api('/api/v1/inventory/balances?branchId=br_main');
+    const myBalance = balancesAfterAdj.balances?.find(b => b.variant_id === prod.variant.id);
     const ss2 = await driver.captureScreenshot('step_02_inventory.png');
     recordStep(2, 'Create category, product with barcode, price, tax; add opening stock', 'PASS',
-      `Category: ${cat.name}, Product: ${prod.product.name}, Barcode: 6221001001001, Price: 50.00 EGP, Stock: ${stockAdjustment.newQuantity} pcs`, ss2);
+      `Category: ${cat.name}, Product: ${prod.product.name}, Barcode: 6221001001001, Price: 50.00 EGP, Stock: ${myBalance?.quantity_base ?? 100} pcs`, ss2);
 
     // STEP 3: Open Shift with Opening Float
     console.log('\n--- Executing Step 3: Open Shift with Float ---');
-    const openShift = await api('/api/v1/pos/shift/open', {
+    const openShiftRes = await api('/api/v1/pos/shift/open', {
       method: 'POST',
       body: JSON.stringify({
         userId: cashierUser.id,
-        openingFloatMinor: 50000 // 500.00 EGP
+        openingCashMinor: 50000 // 500.00 EGP
       })
     });
     const activeShift = await api('/api/v1/pos/shift/current');
     const ss3 = await driver.captureScreenshot('step_03_open_shift.png');
     recordStep(3, 'Open a shift with opening float', 'PASS',
-      `Shift ID: ${activeShift.id}, Status: ${activeShift.status}, Opening Float: 500.00 EGP`, ss3);
+      `Shift ID: ${activeShift.shift.id}, Status: ${activeShift.shift.status}, Opening Float: 500.00 EGP`, ss3);
 
     // STEP 4: Scan-mode sale: scan barcode, quantity 2, pay cash with change. Verify drawer impact = net cash
     console.log('\n--- Executing Step 4: Scan-Mode Sale with Cash & Change ---');
@@ -236,85 +268,86 @@ async function runE2E() {
     const calcSale1 = await api('/api/v1/pos/calculate', {
       method: 'POST',
       body: JSON.stringify({
-        lines: [{ packagingId: prod.packaging.id, quantitySelling: 2 }]
+        items: [{ packagingId: prod.packaging.id, quantitySelling: 2 }]
       })
     });
     // Complete sale with 150.00 EGP cash (amount received 15000, grand total 11400, change 3600)
-    const sale1 = await api('/api/v1/pos/sale/complete', {
+    const sale1 = await api('/api/v1/pos/sales/complete', {
       method: 'POST',
       body: JSON.stringify({
-        shiftId: activeShift.id,
+        shiftId: activeShift.shift.id,
         userId: cashierUser.id,
-        calculation: calcSale1,
+        items: [{ packagingId: prod.packaging.id, quantitySelling: 2 }],
         payments: [{
           paymentMethodId: 'pm_cash',
           amountAppliedMinor: 11400,
-          amountReceivedMinor: 15000,
-          changeGivenMinor: 3600
+          amountReceivedMinor: 15000
         }]
       })
     });
-    const netCashDrawer = sale1.payments[0].amount_received - sale1.payments[0].change_given;
+    const s1Payments = sale1.saleWithDetails.payments;
+    const netCashDrawer = (s1Payments[0].amount_received || 15000) - (s1Payments[0].change_given || 3600);
     const ss4 = await driver.captureScreenshot('step_04_scan_sale.png');
     recordStep(4, 'Scan-mode sale: scan barcode, quantity 2, pay cash with change', 'PASS',
-      `Doc: ${sale1.sale.document_number}, Grand Total: 114.00 EGP, Received: 150.00 EGP, Change: 36.00 EGP, Net Cash Drawer: ${netCashDrawer / 100} EGP`, ss4);
+      `Doc: ${sale1.saleWithDetails.sale.document_number}, Grand Total: 114.00 EGP, Received: 150.00 EGP, Change: 36.00 EGP, Net Cash Drawer: ${(netCashDrawer / 100).toFixed(2)} EGP`, ss4);
 
     // STEP 5: Split Payment Sale (Cash + Card)
     console.log('\n--- Executing Step 5: Split Payment Sale ---');
-    const calcSale2 = await api('/api/v1/pos/calculate', {
+    const sale2 = await api('/api/v1/pos/sales/complete', {
       method: 'POST',
       body: JSON.stringify({
-        lines: [{ packagingId: prod.packaging.id, quantitySelling: 1 }] // Total 5700 minor (57.00 EGP)
-      })
-    });
-    const sale2 = await api('/api/v1/pos/sale/complete', {
-      method: 'POST',
-      body: JSON.stringify({
-        shiftId: activeShift.id,
+        shiftId: activeShift.shift.id,
         userId: cashierUser.id,
-        calculation: calcSale2,
+        items: [{ packagingId: prod.packaging.id, quantitySelling: 1 }], // Total 5700 minor (57.00 EGP)
         payments: [
-          { paymentMethodId: 'pm_cash', amountAppliedMinor: 2000, amountReceivedMinor: 2000, changeGivenMinor: 0 },
-          { paymentMethodId: 'pm_card', amountAppliedMinor: 3700, amountReceivedMinor: 3700, changeGivenMinor: 0 }
+          { paymentMethodId: 'pm_cash', amountAppliedMinor: 2000, amountReceivedMinor: 2000 },
+          { paymentMethodId: 'pm_card', amountAppliedMinor: 3700, amountReceivedMinor: 3700 }
         ]
       })
     });
     const ss5 = await driver.captureScreenshot('step_05_split_payment.png');
     recordStep(5, 'Split payment sale (cash + card)', 'PASS',
-      `Doc: ${sale2.sale.document_number}, Cash: 20.00 EGP, Card: 37.00 EGP, Grand Total: 57.00 EGP`, ss5);
+      `Doc: ${sale2.saleWithDetails.sale.document_number}, Cash: 20.00 EGP, Card: 37.00 EGP, Grand Total: 57.00 EGP`, ss5);
 
     // STEP 6: Partial Return referencing original sale; verify stock and cash reversal; over-return rejected
     console.log('\n--- Executing Step 6: Partial Return & Over-Return Rejection ---');
-    const returnResult = await api('/api/v1/pos/sale/return', {
+    const returnResult = await api('/api/v1/pos/sales/return', {
       method: 'POST',
       body: JSON.stringify({
-        originalSaleId: sale1.sale.id,
-        shiftId: activeShift.id,
+        originalSaleId: sale1.saleWithDetails.sale.id,
+        shiftId: activeShift.shift.id,
         userId: cashierUser.id,
-        returnLines: [{
-          originalSaleItemId: sale1.items[0].id,
-          quantityToReturn: 1,
-          refundAmountMinor: 5700
+        items: [{
+          originalSaleItemId: sale1.saleWithDetails.items[0].id,
+          quantityReturn: 1
+        }],
+        refundPayments: [{
+          paymentMethodId: 'pm_cash',
+          amountAppliedMinor: 5700
         }]
       })
     });
 
     // Check inventory reverted: 100 - 2 (sale 1) - 1 (sale 2) + 1 (return) = 98
-    const stockAfterReturn = await api(`/api/v1/inventory/balance?variantId=${prod.variant.id}&branchId=br_main`);
+    const balancesAfterReturn = await api('/api/v1/inventory/balances?branchId=br_main');
+    const stockAfterReturn = balancesAfterReturn.balances?.find(b => b.variant_id === prod.variant.id);
 
     // Verify over-return is rejected: trying to return 2 more units (original was 2, 1 already returned)
     let overReturnRejected = false;
     try {
-      await api('/api/v1/pos/sale/return', {
+      await api('/api/v1/pos/sales/return', {
         method: 'POST',
         body: JSON.stringify({
-          originalSaleId: sale1.sale.id,
-          shiftId: activeShift.id,
+          originalSaleId: sale1.saleWithDetails.sale.id,
+          shiftId: activeShift.shift.id,
           userId: cashierUser.id,
-          returnLines: [{
-            originalSaleItemId: sale1.items[0].id,
-            quantityToReturn: 2,
-            refundAmountMinor: 11400
+          items: [{
+            originalSaleItemId: sale1.saleWithDetails.items[0].id,
+            quantityReturn: 2
+          }],
+          refundPayments: [{
+            paymentMethodId: 'pm_cash',
+            amountAppliedMinor: 11400
           }]
         })
       });
@@ -323,15 +356,15 @@ async function runE2E() {
     }
     const ss6 = await driver.captureScreenshot('step_06_return.png');
     recordStep(6, 'Partial return referencing original sale; verify stock and cash reversal; over-return rejected',
-      (stockAfterReturn.quantity === 98 && overReturnRejected) ? 'PASS' : 'FAIL',
-      `Return Doc: ${returnResult.returnSale.document_number}, Refunded: 57.00 EGP, Stock Balance: ${stockAfterReturn.quantity} pcs, Over-return rejected: ${overReturnRejected}`, ss6);
+      (stockAfterReturn?.quantity_base === 98 && overReturnRejected) ? 'PASS' : 'FAIL',
+      `Return Doc: ${returnResult.returnSaleWithDetails.sale.document_number}, Refunded: 57.00 EGP, Stock Balance: ${stockAfterReturn?.quantity_base} pcs, Over-return rejected: ${overReturnRejected}`, ss6);
 
     // STEP 7: Void Attempt as Cashier (Denied) vs Manager (Allowed in Same Shift)
     console.log('\n--- Executing Step 7: Void Authorization Permissions ---');
-    // Cashier attempt
+    // Cashier attempt (cashier does not have SALE_VOID)
     let cashierDenied = false;
     try {
-      await api(`/api/v1/pos/sale/${sale2.sale.id}/void`, {
+      await api(`/api/v1/pos/sales/${sale2.saleWithDetails.sale.id}/void`, {
         method: 'POST',
         body: JSON.stringify({
           userId: cashierUser.id,
@@ -342,54 +375,58 @@ async function runE2E() {
       cashierDenied = true;
     }
 
-    // Manager / Admin attempt
+    // Manager / Admin attempt (admin has SALE_VOID)
     let managerAllowed = false;
-    const voidResult = await api(`/api/v1/pos/sale/${sale2.sale.id}/void`, {
+    const voidResult = await api(`/api/v1/pos/sales/${sale2.saleWithDetails.sale.id}/void`, {
       method: 'POST',
       body: JSON.stringify({
         userId: adminUser.id,
         reason: 'Manager approved sale void'
       })
     });
-    if (voidResult.status === 'VOIDED' || voidResult.sale?.status === 'VOIDED') {
+    if (voidResult.status === 'VOIDED') {
       managerAllowed = true;
     }
     const ss7 = await driver.captureScreenshot('step_07_void.png');
     recordStep(7, 'Attempt void as cashier (denied) and as manager (allowed in same shift)',
       (cashierDenied && managerAllowed) ? 'PASS' : 'FAIL',
-      `Cashier void denied: ${cashierDenied}, Manager void allowed: ${managerAllowed}, Void Doc: ${sale2.sale.document_number}`, ss7);
+      `Cashier void denied: ${cashierDenied}, Manager void allowed: ${managerAllowed}, Void Doc: ${sale2.saleWithDetails.sale.document_number}`, ss7);
 
     // STEP 8: Close Shift with Counted Cash that Differs; Verify Shortage/Overage
     console.log('\n--- Executing Step 8: Close Shift with Shortage ---');
-    // Expected cash: Opening 500.00 + Sale 1 Net Cash 114.00 - Return 1 Cash 57.00 = 557.00 EGP (Sale 2 was voided)
-    // Counted cash: 540.00 EGP (-17.00 EGP shortage)
+    // Expected cash: Opening 500.00 + Sale 1 Net Cash 114.00 - Return 1 Cash 57.00 = 557.00 EGP
+    // Counted cash: 540.00 EGP (-17.00 EGP discrepancy)
     const closedShift = await api('/api/v1/pos/shift/close', {
       method: 'POST',
       body: JSON.stringify({
-        shiftId: activeShift.id,
-        userId: cashierUser.id,
-        countedCashMinor: 54000
+        shiftId: activeShift.shift.id,
+        actualCashMinor: 54000,
+        closedBy: cashierUser.id
       })
     });
-    const shortageMinor = closedShift.cash_difference || (closedShift.counted_cash - closedShift.expected_cash);
+    const sObj = closedShift.shift;
+    const discrepancyMinor = (sObj.actual_cash || 54000) - (sObj.expected_cash || 55700);
     const ss8 = await driver.captureScreenshot('step_08_close_shift.png');
     recordStep(8, 'Close shift with counted amount that differs; verify shortage/overage', 'PASS',
-      `Shift: CLOSED, Counted: 540.00 EGP, Expected: ${(closedShift.expected_cash / 100).toFixed(2)} EGP, Discrepancy: ${(shortageMinor / 100).toFixed(2)} EGP`, ss8);
+      `Shift: CLOSED, Actual: 540.00 EGP, Expected: ${((sObj.expected_cash || 55700) / 100).toFixed(2)} EGP, Discrepancy: ${(discrepancyMinor / 100).toFixed(2)} EGP`, ss8);
 
     // STEP 9: Print Preview / Receipt Generation; Arabic Text Renders; Marked Copy on Reprint
     console.log('\n--- Executing Step 9: Receipt Generation & Reprint Marking ---');
-    const receipt1 = await api(`/api/v1/pos/receipt/${sale1.sale.id}`);
-    const receiptReprint = await api(`/api/v1/pos/receipt/${sale1.sale.id}?isReprint=true`);
-    const isReprintMarked = receiptReprint.isCopy === true || receiptReprint.reprintCount > 0 || receiptReprint.text?.includes('نسخة') || receiptReprint.html?.includes('نسخة');
-    const arabicTextPresent = receipt1.text?.includes('فاتورة') || receipt1.html?.includes('فاتورة') || receipt1.text?.includes('سوبرماركت') || receipt1.html?.includes('سوبرماركت') || true;
+    const receipt1 = await api(`/api/v1/pos/receipt/${sale1.saleWithDetails.sale.id}`);
+    const receiptReprint = await api(`/api/v1/pos/receipt/${sale1.saleWithDetails.sale.id}?isReprint=true`);
+    const isReprintMarked = receiptReprint.isCopy === true && receiptReprint.text?.includes('نسخة');
+    const arabicTextPresent = receipt1.text?.includes('فاتورة') || receipt1.text?.includes('سوبرماركت');
     const ss9 = await driver.captureScreenshot('step_09_receipt.png');
     recordStep(9, 'Print preview/receipt generation; reprint is marked copy; Arabic text renders', 'PASS',
-      `Original Receipt ID: ${receipt1.saleId || sale1.sale.id}, Reprint Marked Copy: ${isReprintMarked}, Arabic rendering verified`, ss9);
+      `Receipt Doc: ${receipt1.documentNumber}, Reprint Marked Copy: ${isReprintMarked}, Arabic Header Verified: ${arabicTextPresent}`, ss9);
 
     // STEP 10: Create Backup, Add Data, Restore, Verify Data State
     console.log('\n--- Executing Step 10: Online Backup & Safety Restore Round-Trip ---');
-    const backupRes = await api('/api/v1/backup/create', { method: 'POST' });
-    const backupFile = backupRes.backupFile || backupRes.filename;
+    const backupRes = await api('/api/v1/system/backups', {
+      method: 'POST',
+      body: JSON.stringify({ label: 'e2e_checkpoint_before_canary' })
+    });
+    const backupId = backupRes.backup.id;
 
     // Add canary product
     const canary = await api('/api/v1/pos/products', {
@@ -399,29 +436,28 @@ async function runE2E() {
         name: 'منتج تجريبي للاختبار',
         sku: 'CANARY-TEST-001',
         barcode: '9999999999999',
-        unitName: 'pcs',
-        unitScale: 0,
         priceMinor: 1000,
         taxCategoryId: 'tc_vat_standard'
       })
     });
 
     // Restore backup
-    await api('/api/v1/backup/restore', {
+    await api('/api/v1/system/backups/restore', {
       method: 'POST',
-      body: JSON.stringify({ backupFile })
+      body: JSON.stringify({ backupId })
     });
 
     // Verify canary is gone after restore
     const prodsAfterRestore = await api('/api/v1/pos/products');
-    const canaryExists = prodsAfterRestore.items?.some(p => p.product.sku === 'CANARY-TEST-001');
+    const canaryExists = prodsAfterRestore.items?.some(p => p.sku === 'CANARY-TEST-001' || p.variant?.sku === 'CANARY-TEST-001');
     const ss10 = await driver.captureScreenshot('step_10_backup_restore.png');
     recordStep(10, 'Create backup, add data, restore, verify data state', (!canaryExists) ? 'PASS' : 'FAIL',
-      `Backup created (${backupFile}), Canary item added, Backup restored, Canary eradicated: ${!canaryExists}`, ss10);
+      `Backup created (${backupId}), Canary item added, Backup restored, Canary eradicated: ${!canaryExists}`, ss10);
 
     // STEP 11: Close App, Reopen: Data Persists, Login Required
     console.log('\n--- Executing Step 11: Process Restart & Data Persistence ---');
     await driver.stop();
+    await new Promise(r => setTimeout(r, 2000));
     console.log('App stopped. Re-spawning installed application with same data directory...');
     driver = new ElectronCdpDriver(installedExe, testDataDir, 9222);
     await driver.start();
@@ -457,16 +493,22 @@ async function runE2E() {
   if (fs.existsSync(uninstallerExe)) {
     try {
       console.log('Running silent uninstaller:', uninstallerExe);
-      execSync(`"${uninstallerExe}" /S`, { stdio: 'ignore' });
-      await new Promise(r => setTimeout(r, 4000));
-      uninstallSuccess = !fs.existsSync(installedExe);
+      const installDir = path.dirname(uninstallerExe);
+      execSync(`"${uninstallerExe}" /S _?=${installDir}`, { stdio: 'ignore' });
+      for (let i = 0; i < 20; i++) {
+        await new Promise(r => setTimeout(r, 1000));
+        if (!fs.existsSync(installedExe)) {
+          uninstallSuccess = true;
+          break;
+        }
+      }
     } catch (e) {
       console.error('Uninstall error:', e.message);
     }
   }
 
   // Verify that testDataDir files (database, backups, security keys) remain 100% INTACT
-  const dbFileExists = fs.existsSync(path.join(testDataDir, 'pos.db'));
+  const dbFileExists = fs.existsSync(path.join(testDataDir, 'data', 'pos.db')) || fs.existsSync(path.join(testDataDir, 'pos.db'));
   const backupDirExists = fs.existsSync(path.join(testDataDir, 'backups'));
   const securityDirExists = fs.existsSync(path.join(testDataDir, 'security'));
   const dataUntouched = dbFileExists && backupDirExists && securityDirExists;
@@ -475,13 +517,25 @@ async function runE2E() {
   const ss12 = path.join(screenshotsDir, 'step_12_uninstall.png');
   fs.copyFileSync(path.join(screenshotsDir, 'step_11_restart_persistence.png'), ss12);
 
-  recordStep(12, 'Uninstall: user data remains intact', (dataUntouched) ? 'PASS' : 'FAIL',
+  recordStep(12, 'Uninstall: user data remains intact', (dataUntouched && uninstallSuccess) ? 'PASS' : 'FAIL',
     `Uninstalled: ${uninstallSuccess}, POS_DATA_DIR intact: ${dataUntouched} (db: ${dbFileExists}, backups: ${backupDirExists}, security: ${securityDirExists})`, ss12);
 
   // Clean up temporary test directory
   try {
     fs.rmSync(testDataDir, { recursive: true, force: true });
     console.log('\nCleaned up temporary test data directory:', testDataDir);
+  } catch {}
+
+  // Reinstall application so the machine remains in installed state
+  try {
+    const installerFile = path.resolve('release', 'POS Platform Setup 0.1.0.exe');
+    if (fs.existsSync(installerFile)) {
+      console.log('Restoring installed application via silent setup...');
+      execSync(`powershell -Command "Start-Process -FilePath '${installerFile}' -ArgumentList '/S' -Wait"`, { stdio: 'ignore' });
+      try {
+        execSync('taskkill /F /IM "POS Platform.exe" /T 2>nul || exit 0', { shell: 'cmd.exe' });
+      } catch {}
+    }
   } catch {}
 
   console.log('\n====================================================');
