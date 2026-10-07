@@ -122,4 +122,132 @@ describe('Integration: Network Mode, LAN HTTPS, Device Pairing & Revocation', ()
     expect(revokedRes.status).toBe(403);
     expect(revokedRes.data.error.code).toBe(ErrorCodes.DEVICE_REVOKED);
   });
+
+  it('rejects station connecting with outdated or incompatible protocol version (426 Upgrade Required)', async () => {
+    runtime = new HostRuntime({
+      mode: 'network',
+      host: {
+        bindAddress: '127.0.0.1',
+        port: 0,
+        lanAddress: '127.0.0.1',
+        lanPort: 0,
+        loopbackSecret: testLoopbackSecret
+      }
+    });
+    await runtime.start();
+    const config = runtime.getConfig();
+
+    // Station client configured with incompatible protocol version (e.g. 99)
+    const outdatedStation = new StationClient({
+      hostAddress: '127.0.0.1',
+      hostPort: config.host.lanPort,
+      pinnedFingerprint: config.host.tlsFingerprint!,
+      protocolVersion: '99'
+    });
+
+    const res = await outdatedStation.request<any>('/api/v1/system/status');
+    expect(res.status).toBe(426);
+    expect(res.data.error.code).toBe(ErrorCodes.VERSION_INCOMPATIBLE);
+  });
+
+  it('supports concurrent stations operating simultaneously on the host', async () => {
+    runtime = new HostRuntime({
+      mode: 'network',
+      host: {
+        bindAddress: '127.0.0.1',
+        port: 0,
+        lanAddress: '127.0.0.1',
+        lanPort: 0,
+        loopbackSecret: testLoopbackSecret
+      }
+    });
+    await runtime.start();
+    const config = runtime.getConfig();
+    const loopbackPort = config.host.port;
+    const lanPort = config.host.lanPort;
+    const fingerprint = config.host.tlsFingerprint!;
+
+    // Generate two pairing codes
+    const code1Res = await fetch(`http://127.0.0.1:${loopbackPort}/api/v1/devices/pairing-code`, {
+      method: 'POST',
+      headers: { 'X-Loopback-Secret': testLoopbackSecret }
+    });
+    const code1 = (await code1Res.json()).code;
+
+    const code2Res = await fetch(`http://127.0.0.1:${loopbackPort}/api/v1/devices/pairing-code`, {
+      method: 'POST',
+      headers: { 'X-Loopback-Secret': testLoopbackSecret }
+    });
+    const code2 = (await code2Res.json()).code;
+
+    const station1 = new StationClient({
+      hostAddress: '127.0.0.1',
+      hostPort: lanPort,
+      pinnedFingerprint: fingerprint
+    });
+    const station2 = new StationClient({
+      hostAddress: '127.0.0.1',
+      hostPort: lanPort,
+      pinnedFingerprint: fingerprint
+    });
+
+    // Pair both concurrently
+    const [pair1, pair2] = await Promise.all([
+      station1.pair(code1, { deviceId: 'POS-01', deviceName: 'Register 1', deviceType: 'CASHIER_STATION' }),
+      station2.pair(code2, { deviceId: 'POS-02', deviceName: 'Register 2', deviceType: 'CASHIER_STATION' })
+    ]);
+
+    expect(pair1.deviceId).toBe('POS-01');
+    expect(pair2.deviceId).toBe('POS-02');
+
+    // Concurrent status requests
+    const [res1, res2] = await Promise.all([
+      station1.request<any>('/api/v1/system/status'),
+      station2.request<any>('/api/v1/system/status')
+    ]);
+
+    expect(res1.status).toBe(200);
+    expect(res1.data.caller.deviceId).toBe('POS-01');
+    expect(res2.status).toBe(200);
+    expect(res2.data.caller.deviceId).toBe('POS-02');
+  });
+
+  it('halts station operations cleanly when host runtime fails or is stopped (Rule 34.25)', async () => {
+    runtime = new HostRuntime({
+      mode: 'network',
+      host: {
+        bindAddress: '127.0.0.1',
+        port: 0,
+        lanAddress: '127.0.0.1',
+        lanPort: 0,
+        loopbackSecret: testLoopbackSecret
+      }
+    });
+    await runtime.start();
+    const config = runtime.getConfig();
+
+    const codeRes = await fetch(`http://127.0.0.1:${config.host.port}/api/v1/devices/pairing-code`, {
+      method: 'POST',
+      headers: { 'X-Loopback-Secret': testLoopbackSecret }
+    });
+    const { code } = await codeRes.json();
+
+    const station = new StationClient({
+      hostAddress: '127.0.0.1',
+      hostPort: config.host.lanPort,
+      pinnedFingerprint: config.host.tlsFingerprint!
+    });
+    await station.pair(code, { deviceId: 'POS-01', deviceName: 'Station 1', deviceType: 'CASHIER_STATION' });
+
+    // Verify operational before shutdown
+    const beforeStop = await station.request<any>('/api/v1/system/status');
+    expect(beforeStop.status).toBe(200);
+
+    // Stop host runtime
+    await runtime.stop();
+    runtime = null;
+
+    // Station request must fail with connection error
+    await expect(station.request('/api/v1/system/status')).rejects.toThrow();
+  });
 });

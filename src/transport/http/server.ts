@@ -178,6 +178,18 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
 
   // Global Authentication & Authorization Hook
   app.addHook('preHandler', async (request: FastifyRequest, reply: FastifyReply) => {
+    // 0. Validate station protocol version compatibility
+    const protocolVersion = request.headers['x-protocol-version'] as string | undefined;
+    if (protocolVersion && protocolVersion !== '1') {
+      reply.status(426).send({
+        error: {
+          code: ErrorCodes.VERSION_INCOMPATIBLE,
+          message: `Incompatible station protocol version '${protocolVersion}'. Required protocol version is '1'. Upgrade required.`
+        }
+      });
+      return reply;
+    }
+
     const pathname = request.url.split('?')[0];
 
     // 1. Unprotected public endpoints

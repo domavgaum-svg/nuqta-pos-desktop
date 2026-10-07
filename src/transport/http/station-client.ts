@@ -9,6 +9,7 @@ export interface StationClientConfig {
   hostPort: number;
   pinnedFingerprint: string;
   deviceToken?: string;
+  protocolVersion?: string;
   credentialStore?: StationCredentialStore;
 }
 
@@ -30,13 +31,17 @@ export class StationClient {
       method?: string;
       body?: unknown;
       token?: string;
+      protocolVersion?: string;
     } = {}
   ): Promise<{ status: number; data: T }> {
     const method = options.method || 'GET';
     const postData = options.body ? JSON.stringify(options.body) : null;
     const token = options.token || this.config.deviceToken;
+    const protoVersion = options.protocolVersion || this.config.protocolVersion || '1';
 
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = {
+      'X-Protocol-Version': protoVersion
+    };
     if (postData) {
       headers['Content-Type'] = 'application/json';
       headers['Content-Length'] = Buffer.byteLength(postData).toString();
