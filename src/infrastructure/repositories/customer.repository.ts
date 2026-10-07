@@ -188,8 +188,7 @@ export class CustomerRepository {
       const notes = entry.notes || entry.description || null;
       let createdBy = entry.createdBy;
       if (!createdBy) {
-        const anyUser = this.db.prepare('SELECT id FROM users LIMIT 1').get() as { id: string } | undefined;
-        createdBy = anyUser?.id || 'usr_system';
+        throw new AppError('createdBy user ID is required for ledger entry', ErrorCodes.VALIDATION_FAILED, 400);
       }
 
       this.db.prepare(`

@@ -8,6 +8,7 @@ import { ReportsAdmin } from './components/admin/ReportsAdmin';
 import { FiscalAdmin } from './components/admin/FiscalAdmin';
 import { BackupAdmin } from './components/admin/BackupAdmin';
 import { FirstRunWizard } from './components/setup/FirstRunWizard';
+import { LoginScreen } from './components/auth/LoginScreen';
 import { HardwareConfiguration } from '../infrastructure/hardware/types';
 import './styles/App.css';
 import './styles/Pos.css';
@@ -211,10 +212,28 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
+  interface ActiveSessionState {
+    sessionToken: string;
+    sessionId: string;
+    user: { id: string; username: string; displayName: string };
+    permissions: string[];
+    roles: string[];
+  }
+
+  const [activeSession, setActiveSession] = useState<ActiveSessionState | null>(() => {
+    try {
+      const stored = sessionStorage.getItem('pos_active_session');
+      return stored ? JSON.parse(stored) : null;
+    } catch {
+      return null;
+    }
+  });
+
   async function apiFetch(path: string, options: RequestInit = {}) {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Loopback-Secret': runtimeInfo.secret,
+      ...(activeSession?.sessionToken ? { 'X-Session-Token': activeSession.sessionToken } : {}),
       ...(options.headers as Record<string, string> || {})
     };
 
@@ -222,6 +241,13 @@ export default function App() {
       ...options,
       headers
     });
+
+    if (res.status === 401 && !path.startsWith('/api/v1/auth/login')) {
+      setActiveSession(null);
+      try {
+        sessionStorage.removeItem('pos_active_session');
+      } catch {}
+    }
 
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
@@ -235,6 +261,24 @@ export default function App() {
     }
     return res.json();
   }
+
+  const handleLogout = async () => {
+    try {
+      if (activeSession?.sessionToken) {
+        await apiFetch('/api/v1/auth/logout', {
+          method: 'POST',
+          body: JSON.stringify({ sessionToken: activeSession.sessionToken })
+        });
+      }
+    } catch {
+      // Ignored
+    } finally {
+      setActiveSession(null);
+      try {
+        sessionStorage.removeItem('pos_active_session');
+      } catch {}
+    }
+  };
 
   async function loadAllData(port = runtimeInfo.port, secret = runtimeInfo.secret) {
     await Promise.allSettled([
@@ -580,6 +624,24 @@ export default function App() {
     );
   }
 
+  if (!activeSession) {
+    return (
+      <LoginScreen
+        apiFetch={apiFetch}
+        lang={lang}
+        t={t}
+        onToggleLanguage={() => setLang(lang === 'ar' ? 'en' : 'ar')}
+        onLoginSuccess={(sessionData) => {
+          setActiveSession(sessionData);
+          try {
+            sessionStorage.setItem('pos_active_session', JSON.stringify(sessionData));
+          } catch {}
+          loadAllData(runtimeInfo.port, runtimeInfo.secret);
+        }}
+      />
+    );
+  }
+
   if (mainView === 'pos') {
     return (
       <div dir={lang === 'ar' ? 'rtl' : 'ltr'}>
@@ -587,11 +649,7 @@ export default function App() {
           apiFetch={apiFetch}
           t={t}
           lang={lang}
-          currentUser={
-            users[0]
-              ? { id: users[0].id, username: users[0].username, displayName: users[0].displayName }
-              : { id: 'usr_cashier', username: 'cashier', displayName: 'Cashier 1' }
-          }
+          currentUser={activeSession.user}
           onSwitchToAdmin={() => setMainView('admin')}
           onToggleLanguage={() => setLang(lang === 'ar' ? 'en' : 'ar')}
         />
@@ -619,6 +677,18 @@ export default function App() {
           <span className={`badge ${health?.status === 'healthy' ? 'badge-success' : 'badge-danger'}`}>
             {health ? t(health.status as TranslationKey) : t('connecting')}
           </span>
+          <span className="badge badge-info" style={{ marginInlineEnd: '8px' }}>
+            👤 {activeSession.user.displayName}
+          </span>
+          <button
+            className="btn btn-secondary"
+            style={{ marginInlineEnd: '8px' }}
+            onClick={handleLogout}
+            id="btn-logout"
+            title={lang === 'ar' ? 'تسجيل الخروج' : 'Log out'}
+          >
+            🚪 {lang === 'ar' ? 'خروج' : 'Logout'}
+          </button>
           <button
             className="lang-btn"
             onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}
@@ -1338,11 +1408,7 @@ export default function App() {
           apiFetch={apiFetch}
           t={t}
           lang={lang}
-          currentUser={
-            users[0]
-              ? { id: users[0].id, username: users[0].username, displayName: users[0].displayName }
-              : { id: 'usr_admin', username: 'admin', displayName: 'Admin' }
-          }
+          currentUser={activeSession.user}
           onError={(msg) => setError(msg)}
           onSuccess={(msg) => setSuccessMessage(msg)}
         />
@@ -1354,11 +1420,7 @@ export default function App() {
           apiFetch={apiFetch}
           t={t}
           lang={lang}
-          currentUser={
-            users[0]
-              ? { id: users[0].id, username: users[0].username, displayName: users[0].displayName }
-              : { id: 'usr_admin', username: 'admin', displayName: 'Admin' }
-          }
+          currentUser={activeSession.user}
           onError={(msg) => setError(msg)}
           onSuccess={(msg) => setSuccessMessage(msg)}
         />

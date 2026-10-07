@@ -189,7 +189,7 @@ async function runE2E() {
     let usersList = await api('/api/v1/users');
     let cashierUser = usersList.users.find(u => u.username === 'cashier');
     if (!cashierUser) {
-      cashierUser = await api('/api/v1/users', {
+      const cRes = await api('/api/v1/users', {
         method: 'POST',
         body: JSON.stringify({
           username: 'cashier',
@@ -198,6 +198,7 @@ async function runE2E() {
           roleIds: ['role_cashier']
         })
       });
+      cashierUser = cRes.user;
     }
 
     const orgUpdate = await api('/api/v1/organization/profile', {
@@ -236,6 +237,7 @@ async function runE2E() {
       body: JSON.stringify({
         branchId: 'br_main',
         reason: 'MANUAL_CORRECTION',
+        createdBy: adminUser.id,
         items: [{
           variantId: prod.variant.id,
           quantityDeltaBase: 100

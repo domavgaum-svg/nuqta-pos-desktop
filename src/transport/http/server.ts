@@ -68,6 +68,7 @@ export interface HttpServerDependencies {
   fiscalService?: FiscalService;
   fiscalRepo?: FiscalRepository;
   backupRestoreService?: BackupRestoreService;
+  mockSession?: AuthenticatedSessionDto;
 }
 
 declare module 'fastify' {
@@ -117,6 +118,20 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
 
   const authenticator = new LoopbackAuthenticator(deps.config.host.loopbackSecret);
 
+  const requirePermission = (request: FastifyRequest, perm: string) => {
+    const session = request.authenticatedSession;
+    if (!session) {
+      throw new AppError('Authentication required: Active user session required', ErrorCodes.UNAUTHORIZED, 401);
+    }
+    const hasPerm =
+      session.permissions?.includes(perm) ||
+      session.permissions?.includes('SETTINGS_MANAGE') ||
+      session.roles?.includes('Administrator');
+    if (!hasPerm) {
+      throw new AppError(`Permission denied: ${perm} required`, ErrorCodes.FORBIDDEN, 403);
+    }
+  };
+
   // Enable CORS
   app.register(cors, {
     origin: true,
@@ -141,21 +156,24 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     });
   });
 
+  // Public endpoints that do NOT require an active user session
+  const PUBLIC_URLS = new Set([
+    '/api/v1/health',
+    '/api/v1/devices/pair',
+    '/api/v1/auth/login',
+    '/api/v1/auth/unlock',
+    '/api/v1/auth/switch-user',
+    '/api/v1/auth/manager-approval',
+    '/api/v1/system/first-run-status',
+    '/api/v1/system/setup-owner'
+  ]);
+
   // Global Authentication & Authorization Hook
   app.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
-    const url = request.url;
+    const pathname = request.url.split('?')[0];
 
-    // Unprotected endpoints
-    if (
-      url === '/api/v1/health' ||
-      url === '/api/v1/devices/pair' ||
-      url === '/api/v1/auth/login' ||
-      url === '/api/v1/auth/unlock' ||
-      url === '/api/v1/auth/switch-user' ||
-      url === '/api/v1/auth/manager-approval' ||
-      url === '/api/v1/system/first-run-status' ||
-      url === '/api/v1/system/setup-owner'
-    ) {
+    // Unprotected public endpoints
+    if (PUBLIC_URLS.has(pathname)) {
       return;
     }
 
@@ -163,64 +181,57 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     const loopbackHeader = request.headers['x-loopback-secret'] as string | undefined;
     const sessionTokenHeader = (request.headers['x-session-token'] as string | undefined)?.trim();
 
-    // Authenticate session if session token header is supplied
-    if (sessionTokenHeader && deps.sessionService) {
+    // Check loopback secret if provided
+    if (loopbackHeader) {
       try {
-        const sessionDto = await deps.sessionService.authenticateSession(sessionTokenHeader);
-        request.authenticatedSession = sessionDto;
-        return;
-      } catch (err) {
-        if (err instanceof AppError) {
-          reply.status(err.statusCode).send(err.toJSON());
-          return reply;
-        }
-        throw err;
+        authenticator.validateSecret(loopbackHeader);
+        request.isLoopbackHost = true;
+      } catch {
+        // invalid loopback header
       }
     }
 
-    // 1. If Bearer token is provided -> LAN Station or Session authentication
-    if (authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7).trim();
-      let deviceAuthError: AppError | null = null;
+    // Try session authentication via X-Session-Token or Bearer token
+    let sessionToken = sessionTokenHeader;
+    if (!sessionToken && authHeader.startsWith('Bearer ')) {
+      sessionToken = authHeader.substring(7).trim();
+    }
 
+    if (sessionToken) {
+      if (deps.sessionService) {
+        try {
+          const sessionDto = await deps.sessionService.authenticateSession(sessionToken);
+          request.authenticatedSession = sessionDto;
+        } catch (err) {
+          if (err instanceof AppError) {
+            reply.status(err.statusCode).send(err.toJSON());
+            return reply;
+          }
+          throw err;
+        }
+      } else if (deps.mockSession) {
+        request.authenticatedSession = deps.mockSession;
+      }
+    }
+
+    // Try device authentication if Bearer token was provided and not a session token
+    if (authHeader.startsWith('Bearer ') && !request.authenticatedSession && deps.devicePairingManager) {
+      const token = authHeader.substring(7).trim();
       try {
         const device = deps.devicePairingManager.authenticateToken(token);
         request.authenticatedDevice = device;
-        return;
-      } catch (err) {
-        if (err instanceof AppError) {
-          deviceAuthError = err;
-        }
-      }
-
-      // Check if bearer token is a user session token
-      if (deps.sessionService) {
-        try {
-          const sessionDto = await deps.sessionService.authenticateSession(token);
-          request.authenticatedSession = sessionDto;
-          return;
-        } catch {
-          // If neither device nor session authenticated, report device auth error
-        }
-      }
-
-      if (deviceAuthError) {
-        reply.status(deviceAuthError.statusCode).send(deviceAuthError.toJSON());
-        return reply;
-      }
+      } catch {}
     }
 
-    // 2. Otherwise validate loopback secret
-    try {
-      authenticator.validateSecret(loopbackHeader);
-      request.isLoopbackHost = true;
-      return;
-    } catch (err) {
-      if (err instanceof AppError) {
-        reply.status(err.statusCode).send(err.toJSON());
-        return reply;
-      }
-      throw err;
+    // For EVERY non-public route: a request without a valid session returns 401
+    if (!request.authenticatedSession) {
+      reply.status(401).send({
+        error: {
+          code: ErrorCodes.UNAUTHORIZED,
+          message: 'Authentication required: Active user session required'
+        }
+      });
+      return reply;
     }
   });
 
@@ -371,7 +382,8 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
   });
 
   // Backup & Recovery: List backups
-  app.get('/api/v1/system/backups', async () => {
+  app.get('/api/v1/system/backups', async (request: FastifyRequest) => {
+    requirePermission(request, 'SETTINGS_MANAGE');
     if (!deps.backupRestoreService) {
       return { backups: [] };
     }
@@ -383,6 +395,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
   app.post('/api/v1/system/backups', async (request: FastifyRequest<{
     Body: { label?: string };
   }>) => {
+    requirePermission(request, 'SETTINGS_MANAGE');
     if (!deps.backupRestoreService) {
       throw new AppError('BackupRestoreService is not configured', ErrorCodes.INTERNAL_ERROR, 500);
     }
@@ -394,6 +407,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
   app.post('/api/v1/system/backups/restore', async (request: FastifyRequest<{
     Body: { backupId?: string; backupFile?: string };
   }>) => {
+    requirePermission(request, 'SETTINGS_MANAGE');
     if (!deps.backupRestoreService) {
       throw new AppError('BackupRestoreService is not configured', ErrorCodes.INTERNAL_ERROR, 500);
     }
@@ -617,6 +631,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
   // USER MANAGEMENT
   // -------------------------------------------------------------
   app.get('/api/v1/users', async (request: FastifyRequest<{ Querystring: { organizationId?: string } }>) => {
+    requirePermission(request, 'USER_MANAGE');
     if (!deps.identityService) {
       throw new AppError('IdentityService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
@@ -627,6 +642,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
   app.post('/api/v1/users', async (request: FastifyRequest<{
     Body: { organizationId?: string; username: string; displayName: string; pin?: string; roleIds?: string[] };
   }>, reply) => {
+    requirePermission(request, 'USER_MANAGE');
     if (!deps.identityService) {
       throw new AppError('IdentityService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
@@ -646,6 +662,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     Params: { id: string };
     Body: { displayName?: string; status?: 'ACTIVE' | 'DISABLED'; roleIds?: string[] };
   }>) => {
+    requirePermission(request, 'USER_MANAGE');
     if (!deps.identityService) {
       throw new AppError('IdentityService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
@@ -657,6 +674,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     Params: { id: string };
     Body: { pin: string };
   }>) => {
+    requirePermission(request, 'USER_MANAGE');
     if (!deps.identityService) {
       throw new AppError('IdentityService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
@@ -672,6 +690,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
   // ROLES & PERMISSIONS
   // -------------------------------------------------------------
   app.get('/api/v1/roles', async (request: FastifyRequest<{ Querystring: { organizationId?: string } }>) => {
+    requirePermission(request, 'USER_MANAGE');
     if (!deps.identityService) {
       throw new AppError('IdentityService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
@@ -682,6 +701,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
   app.post('/api/v1/roles', async (request: FastifyRequest<{
     Body: { organizationId?: string; name: string; permissionCodes?: string[] };
   }>, reply) => {
+    requirePermission(request, 'USER_MANAGE');
     if (!deps.identityService) {
       throw new AppError('IdentityService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
@@ -706,6 +726,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     Params: { id: string };
     Body: { permissionCodes: string[] };
   }>) => {
+    requirePermission(request, 'USER_MANAGE');
     if (!deps.identityService) {
       throw new AppError('IdentityService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
@@ -717,7 +738,8 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
   // -------------------------------------------------------------
   // SESSIONS (ADMIN)
   // -------------------------------------------------------------
-  app.get('/api/v1/sessions', async () => {
+  app.get('/api/v1/sessions', async (request: FastifyRequest) => {
+    requirePermission(request, 'USER_MANAGE');
     if (!deps.sessionService) {
       throw new AppError('SessionService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
@@ -725,6 +747,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
   });
 
   app.post('/api/v1/sessions/:id/revoke', async (request: FastifyRequest<{ Params: { id: string } }>) => {
+    requirePermission(request, 'USER_MANAGE');
     if (!deps.sessionService) {
       throw new AppError('SessionService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
@@ -958,10 +981,10 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     if (!deps.shiftService) {
       throw new AppError('ShiftService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
-    const { openingCashMinor, deviceId, branchId, userId } = request.body || {};
-    const effectiveDeviceId = deviceId || request.authenticatedDevice?.device_id || 'HOST-01';
+    const { openingCashMinor, deviceId, branchId } = request.body || {};
+    const effectiveDeviceId = deviceId || request.authenticatedDevice?.device_id || request.authenticatedSession!.session?.device_id || 'HOST-01';
     const effectiveBranchId = branchId || 'br_main';
-    const effectiveUserId = userId || request.authenticatedSession?.user?.id || 'usr_cashier';
+    const effectiveUserId = request.authenticatedSession!.user.id;
     const shift = deps.shiftService.openShift({
       branchId: effectiveBranchId,
       deviceId: effectiveDeviceId,
@@ -978,11 +1001,11 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     if (!deps.shiftService) {
       throw new AppError('ShiftService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
-    const { shiftId, actualCashMinor, closedBy } = request.body || {};
+    const { shiftId, actualCashMinor } = request.body || {};
     if (!shiftId) {
       throw new AppError('shiftId is required', ErrorCodes.VALIDATION_FAILED, 400);
     }
-    const effectiveClosedBy = closedBy || request.authenticatedSession?.user?.id || 'usr_cashier';
+    const effectiveClosedBy = request.authenticatedSession!.user.id;
     const shift = deps.shiftService.closeShift({
       shiftId,
       actualCash: new Money(actualCashMinor || 0),
@@ -1000,13 +1023,11 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     let shiftOrgId: string | undefined;
     let shiftBranchId: string | undefined;
     let shiftDeviceId: string | undefined;
-    let shiftUserId: string | undefined;
 
     if (body.shiftId && deps.shiftRepo) {
       const shift = deps.shiftRepo.getShiftById(body.shiftId);
       if (shift) {
         shiftDeviceId = shift.device_id;
-        shiftUserId = shift.user_id;
         shiftBranchId = shift.branch_id;
         const branchRow = (deps.shiftRepo as any).db?.prepare('SELECT organization_id FROM branches WHERE id = ?').get(shift.branch_id) as { organization_id: string } | undefined;
         if (branchRow) {
@@ -1019,8 +1040,8 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
       requestId: body.requestId || generateUuid(),
       organizationId: body.organizationId || shiftOrgId || 'org_default',
       branchId: body.branchId || shiftBranchId || 'br_main',
-      deviceId: body.deviceId || request.authenticatedDevice?.device_id || shiftDeviceId || 'HOST-01',
-      userId: body.userId || request.authenticatedSession?.user?.id || shiftUserId || 'usr_cashier',
+      deviceId: body.deviceId || request.authenticatedDevice?.device_id || request.authenticatedSession!.session?.device_id || shiftDeviceId || 'HOST-01',
+      userId: request.authenticatedSession!.user.id,
       shiftId: body.shiftId || '',
       customerId: body.customerId,
       documentDiscountMinor: body.documentDiscountMinor || 0,
@@ -1084,8 +1105,8 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
       id: holdId,
       organizationId: body.organizationId || 'org_default',
       branchId: body.branchId || 'br_main',
-      deviceId: body.deviceId || request.authenticatedDevice?.device_id || 'HOST-01',
-      userId: body.userId || request.authenticatedSession?.user?.id || 'usr_cashier',
+      deviceId: body.deviceId || request.authenticatedDevice?.device_id || request.authenticatedSession!.session?.device_id || 'HOST-01',
+      userId: request.authenticatedSession!.user.id,
       label: body.label || 'Ticket #' + holdId.slice(0, 6).toUpperCase(),
       subtotalMinor: body.subtotalMinor || 0,
       grandTotalMinor: body.grandTotalMinor || 0,
@@ -1156,8 +1177,8 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
       originalSaleId: body.originalSaleId || '',
       organizationId: body.organizationId || 'org_default',
       branchId: body.branchId || 'br_main',
-      deviceId: body.deviceId || request.authenticatedDevice?.device_id || 'HOST-01',
-      userId: body.userId || request.authenticatedSession?.user?.id || 'usr_cashier',
+      deviceId: body.deviceId || request.authenticatedDevice?.device_id || request.authenticatedSession!.session?.device_id || 'HOST-01',
+      userId: request.authenticatedSession!.user.id,
       shiftId: body.shiftId || '',
       items: body.items || [],
       refundPayments: body.refundPayments || []
@@ -1177,21 +1198,14 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
 
   app.post('/api/v1/pos/sales/:id/void', async (request: FastifyRequest<{
     Params: { id: string };
-    Body: { userId?: string; reason?: string; deviceId?: string; requestId?: string };
+    Body: { reason?: string; deviceId?: string; requestId?: string };
   }>) => {
-    if (!deps.saleService || !deps.identityService) {
-      throw new AppError('SaleService or IdentityService is not available', ErrorCodes.INTERNAL_ERROR, 500);
+    if (!deps.saleService) {
+      throw new AppError('SaleService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
-    const userId = request.body?.userId || request.authenticatedSession?.user?.id || 'usr_cashier';
-    const user = await deps.identityService.getUserSummary(userId);
-    if (!user) {
-      throw new AppError('User not found', ErrorCodes.NOT_FOUND, 404);
-    }
-    // Verify permission: SALE_VOID
-    if (!user.permissions.includes('SALE_VOID')) {
-      throw new AppError('Permission denied: SALE_VOID required to void a sale', ErrorCodes.FORBIDDEN, 403);
-    }
-    const deviceId = request.body?.deviceId || request.authenticatedDevice?.device_id || 'HOST-01';
+    requirePermission(request, 'SALE_VOID');
+    const userId = request.authenticatedSession!.user.id;
+    const deviceId = request.body?.deviceId || request.authenticatedDevice?.device_id || request.authenticatedSession!.session?.device_id || 'HOST-01';
     deps.saleService.voidSale({
       requestId: request.body?.requestId || generateUuid(),
       saleId: request.params.id,
@@ -1276,7 +1290,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
       throw new AppError('HardwareService is not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
     const body = request.body || {};
-    const userId = body.userId || request.authenticatedSession?.user?.id || 'usr_cashier';
+    const userId = request.authenticatedSession!.user.id;
     const result = await deps.hardwareService.openCashDrawer({
       reason: 'MANUAL_NO_SALE',
       userId,
@@ -1458,7 +1472,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
       throw new AppError('PurchasingService not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
     const body = request.body;
-    const createdBy = body.createdBy || request.authenticatedSession?.user?.id || 'usr_admin';
+    const createdBy = request.authenticatedSession!.user.id;
     const purchase = deps.purchasingService.createPurchase({
       organizationId: body.organizationId || 'org_default',
       branchId: body.branchId || 'br_main',
@@ -1485,7 +1499,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     if (!deps.purchasingService) {
       throw new AppError('PurchasingService not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
-    const receivedBy = request.body?.receivedBy || request.authenticatedSession?.user?.id || 'usr_admin';
+    const receivedBy = request.authenticatedSession!.user.id;
     const received = deps.purchasingService.receivePurchase({
       purchaseId: request.params.id,
       receivedBy,
@@ -1550,8 +1564,9 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     if (!deps.inventoryService) {
       throw new AppError('InventoryService not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
+    requirePermission(request, 'INVENTORY_ADJUST');
     const body = request.body;
-    const createdBy = body.createdBy || request.authenticatedSession?.user?.id || 'usr_admin';
+    const createdBy = request.authenticatedSession!.user.id;
     const adjustment = deps.inventoryService.createStockAdjustment({
       organizationId: body.organizationId || 'org_default',
       branchId: body.branchId || 'br_main',
@@ -1597,7 +1612,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
       throw new AppError('InventoryService not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
     const body = request.body;
-    const createdBy = body.createdBy || request.authenticatedSession?.user?.id || 'usr_admin';
+    const createdBy = request.authenticatedSession!.user.id;
     const count = deps.inventoryService.startStockCount({
       organizationId: body.organizationId || 'org_default',
       branchId: body.branchId || 'br_main',
@@ -1633,7 +1648,8 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     if (!deps.inventoryService) {
       throw new AppError('InventoryService not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
-    const reconciledBy = request.body?.reconciledBy || request.authenticatedSession?.user?.id || 'usr_admin';
+    requirePermission(request, 'INVENTORY_ADJUST');
+    const reconciledBy = request.authenticatedSession!.user.id;
     const reconciled = deps.inventoryService.reconcileStockCount({
       stockCountId: request.params.id,
       reconciledBy
@@ -1781,11 +1797,11 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
       throw new AppError('CustomerService not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
     const body = request.body;
-    const userId = body.userId || request.authenticatedSession?.user?.id || 'usr_cashier';
+    const userId = request.authenticatedSession!.user.id;
     const result = deps.customerService.recordCustomerPayment({
       organizationId: body.organizationId || 'org_default',
       branchId: body.branchId || 'br_main',
-      deviceId: body.deviceId || request.authenticatedDevice?.device_id || 'HOST-01',
+      deviceId: body.deviceId || request.authenticatedDevice?.device_id || request.authenticatedSession!.session?.device_id || 'HOST-01',
       shiftId: body.shiftId,
       customerId: request.params.id,
       paymentMethodId: body.paymentMethodId,
@@ -1810,8 +1826,9 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     if (!deps.customerService) {
       throw new AppError('CustomerService not available', ErrorCodes.INTERNAL_ERROR, 500);
     }
+    requirePermission(request, 'CUSTOMER_MANAGE');
     const body = request.body;
-    const userId = body.userId || request.authenticatedSession?.user?.id || 'usr_admin';
+    const userId = request.authenticatedSession!.user.id;
     const result = deps.customerService.adjustBalance({
       organizationId: body.organizationId || 'org_default',
       customerId: request.params.id,
@@ -1911,7 +1928,7 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
   }>, reply) => {
     if (!deps.groceryService) throw new AppError('GroceryService not available', ErrorCodes.INTERNAL_ERROR, 500);
     const body = request.body;
-    const userId = request.authenticatedSession?.user?.id || (body as any).userId || 'usr_admin';
+    const userId = request.authenticatedSession!.user.id;
     const batch = deps.groceryService.createBatch({
       organizationId: body.organizationId || 'org_default',
       branchId: body.branchId,
