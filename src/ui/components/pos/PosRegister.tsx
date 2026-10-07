@@ -717,6 +717,7 @@ export const PosRegister: React.FC<PosRegisterProps> = ({
           {/* Returns & History */}
           <button
             type="button"
+            id="btn-open-returns"
             className="pos-top-action-btn"
             onClick={() => setShowReturnsModal(true)}
             title={t('returns')}
@@ -743,6 +744,7 @@ export const PosRegister: React.FC<PosRegisterProps> = ({
             {onSwitchUser && (
               <button
                 type="button"
+                id="btn-switch-user"
                 className="pos-btn-text"
                 onClick={onSwitchUser}
                 title={t('switchUser')}

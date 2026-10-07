@@ -230,10 +230,18 @@ export default function App() {
   });
 
   async function apiFetch(path: string, options: RequestInit = {}) {
+    let token = activeSession?.sessionToken;
+    if (!token) {
+      try {
+        const stored = JSON.parse(sessionStorage.getItem('pos_active_session') || '{}');
+        token = stored.sessionToken;
+      } catch {}
+    }
+
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Loopback-Secret': runtimeInfo.secret,
-      ...(activeSession?.sessionToken ? { 'X-Session-Token': activeSession.sessionToken } : {}),
+      ...(token ? { 'X-Session-Token': token } : {}),
       ...(options.headers as Record<string, string> || {})
     };
 
@@ -650,6 +658,8 @@ export default function App() {
           t={t}
           lang={lang}
           currentUser={activeSession.user}
+          onSwitchUser={handleLogout}
+          onLockScreen={handleLogout}
           onSwitchToAdmin={() => setMainView('admin')}
           onToggleLanguage={() => setLang(lang === 'ar' ? 'en' : 'ar')}
         />
@@ -1477,6 +1487,7 @@ export default function App() {
           <BackupAdmin
             apiBaseUrl={`http://127.0.0.1:${runtimeInfo.port}`}
             loopbackSecret={runtimeInfo.secret}
+            sessionToken={activeSession?.sessionToken}
             lang={lang}
           />
         </section>

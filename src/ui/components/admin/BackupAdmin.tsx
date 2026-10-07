@@ -16,10 +16,11 @@ export interface BackupMetadataDto {
 interface BackupAdminProps {
   apiBaseUrl: string;
   loopbackSecret: string;
+  sessionToken?: string;
   lang?: Language;
 }
 
-export const BackupAdmin: React.FC<BackupAdminProps> = ({ apiBaseUrl, loopbackSecret, lang = 'ar' }) => {
+export const BackupAdmin: React.FC<BackupAdminProps> = ({ apiBaseUrl, loopbackSecret, sessionToken, lang = 'ar' }) => {
   const { t: hookT } = useTranslation();
   const t = (key: TranslationKey): string => {
     if (lang && translations[lang] && (translations[lang] as any)[key]) {
@@ -36,11 +37,17 @@ export const BackupAdmin: React.FC<BackupAdminProps> = ({ apiBaseUrl, loopbackSe
   const [selectedBackupForRestore, setSelectedBackupForRestore] = useState<BackupMetadataDto | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
+  const getHeaders = (extra: Record<string, string> = {}) => ({
+    'x-loopback-secret': loopbackSecret,
+    ...(sessionToken ? { 'x-session-token': sessionToken } : {}),
+    ...extra
+  });
+
   const fetchBackups = async () => {
     setIsLoading(true);
     try {
       const res = await fetch(`${apiBaseUrl}/api/v1/system/backups`, {
-        headers: { 'x-loopback-secret': loopbackSecret }
+        headers: getHeaders()
       });
       if (res.ok) {
         const data = await res.json();
@@ -55,7 +62,7 @@ export const BackupAdmin: React.FC<BackupAdminProps> = ({ apiBaseUrl, loopbackSe
 
   useEffect(() => {
     fetchBackups();
-  }, [apiBaseUrl, loopbackSecret]);
+  }, [apiBaseUrl, loopbackSecret, sessionToken]);
 
   const handleCreateBackup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,10 +71,7 @@ export const BackupAdmin: React.FC<BackupAdminProps> = ({ apiBaseUrl, loopbackSe
     try {
       const res = await fetch(`${apiBaseUrl}/api/v1/system/backups`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-loopback-secret': loopbackSecret
-        },
+        headers: getHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ label: backupLabel.trim() || undefined })
       });
       const data = await res.json();
@@ -92,10 +96,7 @@ export const BackupAdmin: React.FC<BackupAdminProps> = ({ apiBaseUrl, loopbackSe
     try {
       const res = await fetch(`${apiBaseUrl}/api/v1/system/backups/restore`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-loopback-secret': loopbackSecret
-        },
+        headers: getHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ backupId: selectedBackupForRestore.id })
       });
       const data = await res.json();
@@ -264,6 +265,7 @@ export const BackupAdmin: React.FC<BackupAdminProps> = ({ apiBaseUrl, loopbackSe
           <div style={{ flex: 1, minWidth: '260px' }}>
             <input
               type="text"
+              id="input-backup-label"
               value={backupLabel}
               onChange={(e) => setBackupLabel(e.target.value)}
               placeholder={t('backupLabelPlaceholder')}
@@ -280,6 +282,7 @@ export const BackupAdmin: React.FC<BackupAdminProps> = ({ apiBaseUrl, loopbackSe
           </div>
           <button
             type="submit"
+            id="btn-submit-backup"
             disabled={isCreating}
             style={{
               padding: '10px 24px',
@@ -345,6 +348,7 @@ export const BackupAdmin: React.FC<BackupAdminProps> = ({ apiBaseUrl, loopbackSe
                     <td style={{ padding: '14px 16px', textAlign: 'center' }}>
                       <button
                         type="button"
+                        className="btn-trigger-restore"
                         onClick={() => setSelectedBackupForRestore(b)}
                         style={{
                           padding: '6px 14px',
@@ -439,6 +443,7 @@ export const BackupAdmin: React.FC<BackupAdminProps> = ({ apiBaseUrl, loopbackSe
               </button>
               <button
                 type="button"
+                id="btn-confirm-restore"
                 onClick={handleConfirmRestore}
                 disabled={isRestoring}
                 style={{

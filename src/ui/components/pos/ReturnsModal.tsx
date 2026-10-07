@@ -131,11 +131,11 @@ export const ReturnsModal: React.FC<ReturnsModalProps> = ({
       <div className="pos-modal-container returns-modal-box">
         <div className="pos-modal-header">
           <h3>↩️ {t('returns')}</h3>
-          <button className="pos-btn-icon" onClick={onClose} disabled={loading}>✕</button>
+          <button className="pos-btn-icon" id="btn-close-returns" onClick={onClose} disabled={loading}>✕</button>
         </div>
 
         <div className="pos-modal-body">
-          {error && <div className="pos-alert pos-alert-error">{error}</div>}
+          {error && <div className="pos-alert pos-alert-error" id="returns-error-banner">{error}</div>}
 
           {!saleDetails ? (
             <div className="returns-list-section">
@@ -174,16 +174,41 @@ export const ReturnsModal: React.FC<ReturnsModalProps> = ({
                   <h4>INV-{saleDetails.sale.id.slice(0, 8).toUpperCase()}</h4>
                   <small>{new Date(saleDetails.sale.created_at).toLocaleString()}</small>
                 </div>
-                <button
-                  type="button"
-                  className="pos-btn pos-btn-secondary-sm"
-                  onClick={() => {
-                    setSaleDetails(null);
-                    setSelectedSaleId(null);
-                  }}
-                >
-                  ← {t('recentSales')}
-                </button>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    id="btn-void-sale"
+                    className="pos-btn pos-btn-danger-sm"
+                    disabled={loading}
+                    onClick={async () => {
+                      try {
+                        setLoading(true);
+                        setError(null);
+                        await apiFetch(`/api/v1/pos/sales/${selectedSaleId}/void`, {
+                          method: 'POST',
+                          body: JSON.stringify({ reason: 'CUSTOMER_REQUEST' })
+                        });
+                        onClose();
+                      } catch (err) {
+                        setError((err as Error).message);
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                  >
+                    🚫 Void Sale (إلغاء الفاتورة)
+                  </button>
+                  <button
+                    type="button"
+                    className="pos-btn pos-btn-secondary-sm"
+                    onClick={() => {
+                      setSaleDetails(null);
+                      setSelectedSaleId(null);
+                    }}
+                  >
+                    ← {t('recentSales')}
+                  </button>
+                </div>
               </div>
 
               <div className="return-items-table-container">
@@ -253,6 +278,7 @@ export const ReturnsModal: React.FC<ReturnsModalProps> = ({
                 </button>
                 <button
                   type="submit"
+                  id="btn-process-return"
                   className="pos-btn pos-btn-danger"
                   disabled={loading || totalRefundMinor <= 0}
                 >

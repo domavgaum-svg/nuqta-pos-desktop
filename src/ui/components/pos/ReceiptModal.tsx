@@ -37,7 +37,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       <div className="pos-modal-container receipt-modal-box">
         <div className="pos-modal-header no-print">
           <h3>{t('receipt')}</h3>
-          <button className="pos-btn-icon" onClick={onClose}>✕</button>
+          <button className="pos-btn-icon" id="btn-close-receipt" onClick={onClose}>✕</button>
         </div>
 
         <div className="pos-receipt-paper" id="printable-receipt">

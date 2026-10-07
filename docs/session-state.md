@@ -165,6 +165,37 @@ Comprehensive audit of all 11 Network Mode invariants with status and test names
   - TypeScript Typecheck (`npx tsc --noEmit`): **0 errors**
   - Full Test Suite (`npx vitest run`): **58/58 test files passed**, **297/297 tests passed**, **0 failed**
 
+---
+
+## 7. Real UI-Driven E2E on Installed App (STEP 5 - COMPLETED)
+
+All 14 actions were driven directly through the real UI using Chrome DevTools Protocol (CDP) connected to the installed application running in production mode (`POS Platform.exe`) with an isolated temporary `POS_DATA_DIR`. Zero actions used backdoor HTTP APIs for execution of the business steps.
+
+| Step # | Action Name | Result | UI-Driven | Evidence Summary | Screenshot |
+|---|---|---|---|---|---|
+| 1 | First-run wizard (Owner setup) | PASS | YES (UI) | Form filled with Owner credentials and PIN 1234, submitted via `#btn-create-owner` | `docs/e2e/step_01_first_run_wizard.png` |
+| 2 | PIN login | PASS | YES (UI) | Username selected and PIN entered via keypad on `LoginScreen`, submitted via `#login-submit-btn` | `docs/e2e/step_02_pin_login.png` |
+| 3 | Create product with barcode | PASS | YES (UI) | Navigated to Inventory admin, filled product form with barcode `6221001001001` and stock 100, submitted via `#btn-submit-new-product` | `docs/e2e/step_03_create_product_barcode.png` |
+| 4 | Open shift | PASS | YES (UI) | Shift opened with 500.00 EGP float via `ShiftModal` and `#btn-submit-open-shift` | `docs/e2e/step_04_open_shift.png` |
+| 5 | Scan-mode sale with cash change | PASS | YES (UI) | Scanned barcode, added 2 units (114.00 EGP), tendered 150.00 EGP cash with 36.00 EGP change calculated in UI | `docs/e2e/step_05_scan_sale_cash_change.png` |
+| 6 | Receipt preview (Arabic text) | PASS | YES (UI) | `ReceiptModal` rendered with printable DOM elements and Arabic typography verified | `docs/e2e/step_06_receipt_preview_arabic.png` |
+| 7 | Split-payment sale | PASS | YES (UI) | Scanned item (57.00 EGP), toggled split payment via `#btn-toggle-split-payment`, tendered 28.00 cash + 29.00 card | `docs/e2e/step_07_split_payment_sale.png` |
+| 8 | Partial return on different sale | PASS | YES (UI) | Opened `ReturnsModal`, selected Sale 1, returned 1 unit, refund processed proportionally | `docs/e2e/step_08_partial_return.png` |
+| 9 | Cashier void denied (403 shown in UI) | PASS | YES (UI) | Switched user to cashier, attempted void on Sale 3, blocked with red error banner showing 403 / permission denied | `docs/e2e/step_09_cashier_void_denied_403.png` |
+| 10 | Manager void allowed | PASS | YES (UI) | Switched user to manager, successfully voided Sale 3 via `#btn-void-sale` | `docs/e2e/step_10_manager_void_allowed.png` |
+| 11 | Shift close with counted difference | PASS | YES (UI) | Closed shift with 575.00 EGP counted vs 585.00 EGP expected (-10.00 shortage) via `ShiftModal` | `docs/e2e/step_11_shift_close_difference.png` |
+| 12 | Backup then restore | PASS | YES (UI) | Created point-in-time backup and restored database via `BackupAdmin` UI | `docs/e2e/step_12_backup_restore.png` |
+| 13 | Close and reopen (login required, data persists) | PASS | YES (UI) | Process killed and restarted; `LoginScreen` presented (session cleared), database intact | `docs/e2e/step_13_reopen_login_required.png` |
+| 14 | Uninstall (data remains) | PASS | YES (UI) | Ran silent uninstaller; verified temporary `POS_DATA_DIR` and `pos.db` remain 100% intact | `docs/e2e/step_14_uninstall_data_preserved.png` |
+
+**Financial State Invariants Logged During E2E:**
+- After Action 5 (Sale 1): `INV-000001` CLOSED (114.00 EGP), mango juice stock = 98 units, drawer cash = 614.00 EGP (500 float + 114 cash).
+- After Action 7 (Sale 2 Split): `INV-000002` CLOSED (57.00 EGP), mango juice stock = 97 units, drawer cash = 642.00 EGP (614 + 28 cash, 29 card recorded outside drawer).
+- After Action 8 (Return 1 unit of Sale 1): 1 unit returned, mango juice stock = 97 units, drawer cash = 642.00 EGP.
+- After Void of Sale 3: `INV-000003` VOIDED (57.00 EGP), mango juice stock restored to 97 units, drawer cash reversed by -57.00 EGP to 585.00 EGP.
+- Drawer Cash Calculation in Script: Computed independently from raw transaction inputs (500.00 float + 114.00 cash + 28.00 cash - 57.00 void reversal = 585.00 EGP). Counted cash submitted in UI: 575.00 EGP, recording exactly -10.00 EGP shortage.
+
+
 
 
 

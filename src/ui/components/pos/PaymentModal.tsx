@@ -41,6 +41,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [cardRef, setCardRef] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
+  // Split payment state
+  const [isSplitMode, setIsSplitMode] = useState<boolean>(false);
+  const [splitCashAmount, setSplitCashAmount] = useState<string>((grandTotal / 2).toFixed(2));
+  const [splitCardAmount, setSplitCardAmount] = useState<string>((grandTotal - parseFloat((grandTotal / 2).toFixed(2))).toFixed(2));
+
   const selectedMethod = paymentMethods.find((p) => p.id === selectedMethodId);
   const isCash = selectedMethod?.method_type === 'CASH' || !selectedMethod;
   const isCredit = selectedMethod?.method_type === 'CREDIT';
@@ -67,6 +72,32 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (isSplitMode) {
+      const cashNum = parseFloat(splitCashAmount) || 0;
+      const cardNum = parseFloat(splitCardAmount) || 0;
+      const cashMinor = Math.round(cashNum * 100);
+      const cardMinor = Math.round(cardNum * 100);
+      if (cashMinor + cardMinor !== calculation.grandTotalMinor) {
+        setError(`Split sum (${((cashMinor + cardMinor)/100).toFixed(2)}) must equal grand total (${grandTotal.toFixed(2)})`);
+        return;
+      }
+      const cashPm = paymentMethods.find((p) => p.method_type === 'CASH') || { id: 'pm_cash' };
+      const cardPm = paymentMethods.find((p) => p.method_type === 'CARD') || { id: 'pm_card' };
+      const payments = [
+        {
+          paymentMethodId: cashPm.id,
+          amountAppliedMinor: cashMinor,
+          amountReceivedMinor: cashMinor
+        },
+        {
+          paymentMethodId: cardPm.id,
+          amountAppliedMinor: cardMinor
+        }
+      ];
+      await onCompleteSale(payments, selectedCustomer?.id);
+      return;
+    }
 
     if (isCash && numReceived < grandTotal) {
       setError(t('amountReceived') + ' < ' + t('total'));
@@ -133,8 +164,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <button
                   type="button"
                   key={pm.id}
-                  className={`payment-method-card ${selectedMethodId === pm.id ? 'active' : ''}`}
+                  className={`payment-method-card ${!isSplitMode && selectedMethodId === pm.id ? 'active' : ''}`}
                   onClick={() => {
+                    setIsSplitMode(false);
                     setSelectedMethodId(pm.id);
                     if (pm.method_type === 'CASH') {
                       setCashReceived(grandTotal.toFixed(2));
@@ -147,7 +179,57 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   <div className="pm-name">{pm.name}</div>
                 </button>
               ))}
+              <button
+                type="button"
+                id="btn-toggle-split-payment"
+                className={`payment-method-card ${isSplitMode ? 'active' : ''}`}
+                onClick={() => {
+                  const next = !isSplitMode;
+                  setIsSplitMode(next);
+                  if (next) {
+                    const half = Math.floor(grandTotal / 2);
+                    setSplitCashAmount(half.toFixed(2));
+                    setSplitCardAmount((grandTotal - half).toFixed(2));
+                  }
+                }}
+              >
+                <div className="pm-icon">🔀</div>
+                <div className="pm-name">Split (مجزأ)</div>
+              </button>
             </div>
+
+            {/* Split Payment Section */}
+            {isSplitMode && (
+              <div className="split-payment-section" style={{ background: 'rgba(56, 189, 248, 0.08)', border: '1px solid #38bdf8', borderRadius: '8px', padding: '12px', margin: '12px 0' }}>
+                <h4 style={{ margin: '0 0 8px 0', fontSize: '0.95rem' }}>🔀 Split Payment Breakdown</h4>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div className="pos-form-group">
+                    <label>💵 Cash Portion ({t('currency')})</label>
+                    <input
+                      id="split-cash-amount"
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      className="pos-input"
+                      value={splitCashAmount}
+                      onChange={(e) => setSplitCashAmount(e.target.value)}
+                    />
+                  </div>
+                  <div className="pos-form-group">
+                    <label>💳 Card Portion ({t('currency')})</label>
+                    <input
+                      id="split-card-amount"
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      className="pos-input"
+                      value={splitCardAmount}
+                      onChange={(e) => setSplitCardAmount(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Customer selector (always available or highlighted when credit selected) */}
             <div className={`payment-customer-row ${isCredit ? 'payment-customer-required' : ''}`}>
@@ -226,7 +308,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             )}
 
             {/* Cash Tender UI */}
-            {isCash && (
+            {!isSplitMode && isCash && (
               <div className="cash-tender-section">
                 <div className="pos-form-group">
                   <label>{t('amountReceived')} ({t('currency')})</label>
@@ -264,7 +346,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             )}
 
             {/* Card Section */}
-            {!isCash && !isCredit && (
+            {!isSplitMode && !isCash && !isCredit && (
               <div className="card-payment-section">
                 <div className="pos-form-group">
                   <label>Card Authorization / Reference (Optional)</label>
@@ -290,7 +372,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <button
               type="submit"
               className="pos-btn pos-btn-success complete-sale-btn"
-              disabled={loading || !isSufficient || !canCompleteCredit}
+              disabled={loading || (!isSplitMode && !isSufficient) || (!isSplitMode && !canCompleteCredit)}
               id="btn-complete-sale"
             >
               {loading ? t('loading') : `✓ ${t('completeSale')}`}

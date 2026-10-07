@@ -129,6 +129,14 @@ export const InventoryAdmin: React.FC<InventoryAdminProps> = ({
   // Active Count Modal / View
   const [selectedCount, setSelectedCount] = useState<StockCount | null>(null);
 
+  // Create Product Modal
+  const [showCreateProductModal, setShowCreateProductModal] = useState<boolean>(false);
+  const [newProdName, setNewProdName] = useState<string>('');
+  const [newProdBarcode, setNewProdBarcode] = useState<string>('');
+  const [newProdPrice, setNewProdPrice] = useState<string>('50.00');
+  const [newProdStock, setNewProdStock] = useState<number>(100);
+  const [productCreateError, setProductCreateError] = useState<string | null>(null);
+
   useEffect(() => {
     loadAllData();
   }, []);
@@ -149,6 +157,57 @@ export const InventoryAdmin: React.FC<InventoryAdminProps> = ({
       if (cntRes.counts) setCounts(cntRes.counts);
     } catch (err) {
       onError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Create Product Action
+  async function handleCreateProductSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setProductCreateError(null);
+    try {
+      setLoading(true);
+      // Ensure category
+      const catRes = await apiFetch('/api/v1/pos/categories', {
+        method: 'POST',
+        body: JSON.stringify({ name: 'مشروبات' })
+      }).catch(() => null);
+      const categoryId = catRes?.id || 'cat_default';
+
+      // Create product with variant & packaging (barcode)
+      const prodRes = await apiFetch('/api/v1/pos/products', {
+        method: 'POST',
+        body: JSON.stringify({
+          categoryId,
+          name: newProdName.trim(),
+          sku: 'SKU-' + Date.now(),
+          barcode: newProdBarcode.trim(),
+          priceMinor: Math.round((parseFloat(newProdPrice) || 0) * 100),
+          taxCategoryId: 'tc_vat_standard'
+        })
+      });
+
+      // Add opening stock if > 0
+      if (newProdStock > 0 && prodRes?.variant?.id) {
+        await apiFetch('/api/v1/inventory/adjustments', {
+          method: 'POST',
+          body: JSON.stringify({
+            branchId: 'br_main',
+            reason: 'MANUAL_CORRECTION',
+            items: [{
+              variantId: prodRes.variant.id,
+              quantityDeltaBase: newProdStock
+            }]
+          })
+        });
+      }
+
+      onSuccess(lang === 'ar' ? 'تم إنشاء المنتج بنجاح' : 'Product created successfully');
+      setShowCreateProductModal(false);
+      await loadAllData();
+    } catch (err) {
+      setProductCreateError((err as Error).message);
     } finally {
       setLoading(false);
     }
@@ -376,13 +435,22 @@ export const InventoryAdmin: React.FC<InventoryAdminProps> = ({
         <div className="balances-section">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
             <h2>📦 {t('inventory')}</h2>
-            <button
-              className="btn btn-warning"
-              onClick={() => setShowAdjustModal(true)}
-              id="btn-stock-adjust"
-            >
-              ⚖️ {t('adjustStock')}
-            </button>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                className="btn btn-primary"
+                onClick={() => setShowCreateProductModal(true)}
+                id="btn-open-create-product"
+              >
+                + {lang === 'ar' ? 'إضافة منتج بباركود' : 'Add Product with Barcode'}
+              </button>
+              <button
+                className="btn btn-warning"
+                onClick={() => setShowAdjustModal(true)}
+                id="btn-stock-adjust"
+              >
+                ⚖️ {t('adjustStock')}
+              </button>
+            </div>
           </div>
 
           <table className="data-table" style={{ width: '100%', textAlign: 'start' }}>
@@ -879,6 +947,86 @@ export const InventoryAdmin: React.FC<InventoryAdminProps> = ({
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={adjustDelta === 0}>
                   {t('save')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* CREATE PRODUCT MODAL */}
+      {showCreateProductModal && (
+        <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+          <div className="modal-content" style={{ backgroundColor: '#1e293b', color: '#f8fafc', padding: '24px', borderRadius: '12px', width: '100%', maxWidth: '480px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h3 style={{ margin: 0 }}>📦 {lang === 'ar' ? 'إضافة منتج جديد بباركود' : 'Add New Product with Barcode'}</h3>
+              <button className="btn btn-secondary" onClick={() => setShowCreateProductModal(false)}>✕</button>
+            </div>
+            <form onSubmit={handleCreateProductSubmit}>
+              {productCreateError && (
+                <div style={{ padding: '8px 12px', background: 'rgba(239, 68, 68, 0.2)', border: '1px solid #ef4444', borderRadius: '6px', color: '#fca5a5', marginBottom: '12px' }}>
+                  {productCreateError}
+                </div>
+              )}
+              <div className="form-group" style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', marginBottom: '4px' }}>{t('productName')} *</label>
+                <input
+                  id="new-prod-name"
+                  type="text"
+                  required
+                  className="form-control"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  value={newProdName}
+                  onChange={(e) => setNewProdName(e.target.value)}
+                  placeholder="عصير مانجو طبيعي"
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', marginBottom: '4px' }}>Barcode (الباركود) *</label>
+                <input
+                  id="new-prod-barcode"
+                  type="text"
+                  required
+                  className="form-control"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  value={newProdBarcode}
+                  onChange={(e) => setNewProdBarcode(e.target.value)}
+                  placeholder="6221001001001"
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', marginBottom: '4px' }}>{t('price')} ({t('egp')}) *</label>
+                <input
+                  id="new-prod-price"
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  required
+                  className="form-control"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  value={newProdPrice}
+                  onChange={(e) => setNewProdPrice(e.target.value)}
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', marginBottom: '4px' }}>{lang === 'ar' ? 'الرصيد الافتتاحي (Opening Stock)' : 'Opening Stock'} *</label>
+                <input
+                  id="new-prod-stock"
+                  type="number"
+                  min="0"
+                  required
+                  className="form-control"
+                  style={{ width: '100%', padding: '8px', boxSizing: 'border-box' }}
+                  value={newProdStock}
+                  onChange={(e) => setNewProdStock(parseInt(e.target.value, 10) || 0)}
+                />
+              </div>
+              <div className="modal-actions" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '16px' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowCreateProductModal(false)}>
+                  {t('cancel')}
+                </button>
+                <button type="submit" id="btn-submit-new-product" className="btn btn-primary" disabled={loading}>
+                  ✓ {t('save')}
                 </button>
               </div>
             </form>
