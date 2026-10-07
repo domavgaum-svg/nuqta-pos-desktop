@@ -32,18 +32,20 @@ export class StationClient {
       body?: unknown;
       token?: string;
       protocolVersion?: string;
+      headers?: Record<string, string>;
     } = {}
   ): Promise<{ status: number; data: T }> {
     const method = options.method || 'GET';
-    const postData = options.body ? JSON.stringify(options.body) : null;
+    const postData = options.body ? (typeof options.body === 'string' ? options.body : JSON.stringify(options.body)) : null;
     const token = options.token || this.config.deviceToken;
     const protoVersion = options.protocolVersion || this.config.protocolVersion || '1';
 
     const headers: Record<string, string> = {
-      'X-Protocol-Version': protoVersion
+      'X-Protocol-Version': protoVersion,
+      ...(options.headers || {})
     };
     if (postData) {
-      headers['Content-Type'] = 'application/json';
+      headers['Content-Type'] = headers['Content-Type'] || 'application/json';
       headers['Content-Length'] = Buffer.byteLength(postData).toString();
     }
     if (token) {

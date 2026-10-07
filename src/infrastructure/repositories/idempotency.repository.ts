@@ -44,7 +44,8 @@ export class IdempotencyRepository {
     if (row.payloadHash !== payloadHash) {
       throw new AppError(
         `Idempotency violation: requestId '${requestId}' was previously used with a different payload`,
-        ErrorCodes.VALIDATION_ERROR
+        ErrorCodes.VALIDATION_ERROR,
+        400
       );
     }
 

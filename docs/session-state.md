@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-10-07  
 **Branch:** `checkpoint/pre-audit`  
-**Current State:** Step 2 (Production Guards) Completed. Proceeding to Step 3.
+**Current State:** Step 3 (Network Mode Gaps) Completed. Proceeding to Step 4.
 
 ---
 
@@ -115,5 +115,34 @@ This document tracks work state across engineering sessions against `docs/AGENT_
 - **Tests Added & Verified:**
   - Added [tests/unit/production-guards.test.ts](file:///h:/AITTTTTTTTT/tests/unit/production-guards.test.ts) (9 tests covering mockSession rejection, remote debugging guard in all permutations, and clean database zero-user verification).
   - Typecheck passed (0 errors); 57/57 test files passed, 286/286 tests passed.
+
+---
+
+## 5. Network Mode Gaps & 11-Item Invariants (STEP 3)
+
+Comprehensive audit of all 11 Network Mode invariants with status and test names:
+
+| # | Network Mode Requirement | Status | Test Name / Location |
+|---|---|---|---|
+| 1 | Plain HTTP refused on LAN interface | TESTED | `Network Mode Gaps > Item 1: Plain HTTP refused on LAN interface` in `tests/integration/network-gaps.test.ts` |
+| 2 | Wrong TLS fingerprint rejected | TESTED | `Network Mode Gaps > Item 2: Wrong TLS certificate fingerprint rejected immediately` in `tests/integration/network-gaps.test.ts` & `tests/integration/network-mode.test.ts` |
+| 3 | Pairing code single-use and expiry | TESTED | `Network Mode Gaps > Item 3: Pairing code single-use and expiry` in `tests/integration/network-gaps.test.ts` & `tests/unit/device-pairing.test.ts` |
+| 4 | Revoked device rejected on next request | TESTED | `Network Mode Gaps > Item 4: Revoked device rejected on next request (403)` in `tests/integration/network-gaps.test.ts` & `tests/integration/network-mode.test.ts` |
+| 5 | Duplicate request_id (same vs different payload) across stations returns original result or error | TESTED | `Network Mode Gaps > Item 5: Duplicate request_id returns original result for same payload, rejects different payload` in `tests/integration/network-gaps.test.ts` |
+| 6 | Concurrent sales from two stations produce gap-free invoice numbers and correct stock | TESTED | `Network Mode Gaps > Item 6: Concurrent sales from two stations produce gap-free invoice numbers and correct stock` in `tests/integration/network-gaps.test.ts` |
+| 7 | Bind-address policy (127.0.0.1 in single-PC mode) | TESTED | `Network Mode Gaps > Item 7: Bind-address policy binds strictly to 127.0.0.1 in single-PC mode` in `tests/integration/network-gaps.test.ts` |
+| 8 | Loopback per-launch secret | TESTED | `Network Mode Gaps > Item 8: Loopback per-launch secret protects internal endpoints` in `tests/integration/network-gaps.test.ts` |
+| 9 | Host and stations run as SEPARATE processes with separate data directories | TESTED | `Network Mode Gaps > Item 9: Host and stations run with separate data directories and separate database files` in `tests/integration/network-gaps.test.ts` |
+| 10 | Host stopped -> station shows clear status and refuses to sell | TESTED | `Network Mode Gaps > Item 10: Host stopped -> station client detects host down and refuses sale operations` in `tests/integration/network-gaps.test.ts` |
+| 11 | Version mismatch -> 426 Upgrade Required | TESTED | `Network Mode Gaps > Item 11: Protocol version mismatch returns 426 Upgrade Required` in `tests/integration/network-gaps.test.ts` & `tests/integration/network-mode.test.ts` |
+
+- **Bug Fixes Discovered During Gap Testing:**
+  - `src/infrastructure/repositories/idempotency.repository.ts`: Missing HTTP status code `400` in `AppError` on payload mismatch resulted in 500 error instead of client 400. Fixed.
+  - `src/transport/http/station-client.ts`: `StationClient.request` dropped custom options headers (e.g. `X-Session-Token`). Fixed by merging headers.
+- **Real Counts:**
+  - Typecheck: 0 errors
+  - Test files: 58/58 passed
+  - Tests: 297/297 passed (0 failed)
+
 
 
