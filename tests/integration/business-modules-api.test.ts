@@ -15,6 +15,7 @@ import { ClothingModuleRepository } from '../../src/infrastructure/repositories/
 import { ClothingService } from '../../src/application/clothing/clothing.service.js';
 import { createHttpServer } from '../../src/transport/http/server.js';
 import { loadAppConfig } from '../../src/core/config/app-config.js';
+import { createMockAdminSession } from '../helpers/test-session.js';
 
 describe('Integration: Business Modules HTTP API (Phase 7 — Grocery & Clothing)', () => {
   let tempDir: string;
@@ -113,7 +114,8 @@ describe('Integration: Business Modules HTTP API (Phase 7 — Grocery & Clothing
       persistenceTestService,
       devicePairingManager,
       groceryService,
-      clothingService
+      clothingService,
+      mockSession: createMockAdminSession('usr_bm_admin', orgId)
     });
 
     await server.ready();

@@ -24,6 +24,7 @@ import { SaleService } from '../../src/application/sales/sale.service.js';
 import { createHttpServer } from '../../src/transport/http/server.js';
 import { loadAppConfig } from '../../src/core/config/app-config.js';
 import { Money } from '../../src/domain/common/money.js';
+import { createMockAdminSession } from '../helpers/test-session.js';
 
 describe('Integration: Customers & Credit HTTP API (Phase 6)', () => {
   let tempDir: string;
@@ -171,7 +172,8 @@ describe('Integration: Customers & Credit HTTP API (Phase 6)', () => {
       saleService,
       shiftRepo,
       customerRepo,
-      customerService
+      customerService,
+      mockSession: createMockAdminSession('usr_cc_admin', orgId)
     });
 
     await server.ready();
