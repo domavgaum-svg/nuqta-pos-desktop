@@ -491,5 +491,151 @@ describe('Integration: POS Core HTTP APIs (Phase 3)', () => {
     });
     const afterRetMap = JSON.parse(afterReturnRes.body).returnableQuantities;
     expect(afterRetMap[saleItemId]).toBe(1);
+
+    // INVARIANT 1: Sale with returns CANNOT be voided
+    const voidRes = await server.inject({
+      method: 'POST',
+      url: `/api/v1/pos/sales/${origSale.sale.id}/void`,
+      headers: { 'x-loopback-secret': testSecret },
+      payload: { reason: 'Test void' }
+    });
+    expect(voidRes.statusCode).toBe(400);
+    const voidBody = JSON.parse(voidRes.body);
+    expect(voidBody.error?.message || voidBody.message).toMatch(/sale with returns cannot be voided/i);
+  });
+
+  it('enforces: a voided sale CANNOT be returned over HTTP API', async () => {
+    // Open shift
+    const openRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/pos/shift/open',
+      headers: { 'x-loopback-secret': testSecret },
+      payload: { openingCashMinor: 20000, deviceId, branchId, userId }
+    });
+    const shiftId = JSON.parse(openRes.body).shift.id;
+
+    // Complete sale with 1 Tea
+    const saleRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/pos/sales/complete',
+      headers: { 'x-loopback-secret': testSecret },
+      payload: {
+        organizationId: orgId,
+        branchId,
+        deviceId,
+        userId,
+        shiftId,
+        items: [{ packagingId: packagingId2, quantitySelling: 1 }],
+        payments: [{ paymentMethodId: 'pm_cash', amountAppliedMinor: 2280 }]
+      }
+    });
+    const origSale = JSON.parse(saleRes.body).saleWithDetails;
+
+    // Void the sale
+    const voidRes = await server.inject({
+      method: 'POST',
+      url: `/api/v1/pos/sales/${origSale.sale.id}/void`,
+      headers: { 'x-loopback-secret': testSecret },
+      payload: { reason: 'Voiding before return' }
+    });
+    expect(voidRes.statusCode).toBe(200);
+
+    // Attempt return -> rejected
+    const returnRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/pos/sales/return',
+      headers: { 'x-loopback-secret': testSecret },
+      payload: {
+        originalSaleId: origSale.sale.id,
+        organizationId: orgId,
+        branchId,
+        deviceId,
+        userId,
+        shiftId,
+        items: [{ originalSaleItemId: origSale.items[0].id, quantityReturn: 1 }],
+        refundPayments: [{ paymentMethodId: 'pm_cash', amountAppliedMinor: 2280 }]
+      }
+    });
+    expect(returnRes.statusCode).toBe(400);
+    const returnBody = JSON.parse(returnRes.body);
+    expect(returnBody.error?.message || returnBody.message).toMatch(/voided sale cannot be returned/i);
+  });
+
+  it('enforces: return on split-payment sale refunds proportionally and NEVER pays card amounts from drawer over HTTP API', async () => {
+    // Open shift
+    const openRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/pos/shift/open',
+      headers: { 'x-loopback-secret': testSecret },
+      payload: { openingCashMinor: 50000, deviceId, branchId, userId }
+    });
+    const shiftId = JSON.parse(openRes.body).shift.id;
+
+    // Complete split-payment sale: 2 Teas (total 4560 minor)
+    // 2000 minor cash + 2560 minor card
+    const saleRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/pos/sales/complete',
+      headers: { 'x-loopback-secret': testSecret },
+      payload: {
+        organizationId: orgId,
+        branchId,
+        deviceId,
+        userId,
+        shiftId,
+        items: [{ packagingId: packagingId2, quantitySelling: 2 }],
+        payments: [
+          { paymentMethodId: 'pm_cash', amountAppliedMinor: 2000 },
+          { paymentMethodId: 'pm_card', amountAppliedMinor: 2560 }
+        ]
+      }
+    });
+    expect(saleRes.statusCode).toBe(200);
+    const origSale = JSON.parse(saleRes.body).saleWithDetails;
+
+    // Attempting full cash refund for split-payment sale MUST FAIL
+    const badReturnRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/pos/sales/return',
+      headers: { 'x-loopback-secret': testSecret },
+      payload: {
+        originalSaleId: origSale.sale.id,
+        organizationId: orgId,
+        branchId,
+        deviceId,
+        userId,
+        shiftId,
+        items: [{ originalSaleItemId: origSale.items[0].id, quantityReturn: 2 }],
+        refundPayments: [{ paymentMethodId: 'pm_cash', amountAppliedMinor: 4560 }]
+      }
+    });
+    expect(badReturnRes.statusCode).toBe(400);
+    const badBody = JSON.parse(badReturnRes.body);
+    expect(badBody.error?.message || badBody.message).toMatch(/split-payment sale must refund each payment method proportionally/i);
+
+    // Auto-computed proportional refund (empty refundPayments) succeeds
+    const goodReturnRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/pos/sales/return',
+      headers: { 'x-loopback-secret': testSecret },
+      payload: {
+        originalSaleId: origSale.sale.id,
+        organizationId: orgId,
+        branchId,
+        deviceId,
+        userId,
+        shiftId,
+        items: [{ originalSaleItemId: origSale.items[0].id, quantityReturn: 2 }]
+      }
+    });
+    expect(goodReturnRes.statusCode).toBe(200);
+    const retDetails = JSON.parse(goodReturnRes.body).returnSaleWithDetails;
+    expect(retDetails.payments.length).toBe(2);
+    const cashRefund = retDetails.payments.find((p: any) => p.payment_method_id === 'pm_cash');
+    const cardRefund = retDetails.payments.find((p: any) => p.payment_method_id === 'pm_card');
+    expect(cashRefund.amount_applied).toBe(2000);
+    expect(cardRefund.amount_applied).toBe(2560);
+    expect(cashRefund.net_cash_to_drawer).toBe(-2000);
+    expect(cardRefund.net_cash_to_drawer).toBe(0);
   });
 });

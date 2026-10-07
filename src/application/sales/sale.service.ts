@@ -61,7 +61,7 @@ export interface ProcessReturnDto {
   userId: string;
   shiftId: string;
   items: ProcessReturnItemInput[];
-  refundPayments: PaymentInput[];
+  refundPayments?: PaymentInput[];
 }
 
 export class SaleService {
@@ -433,13 +433,22 @@ export class SaleService {
     const executeTx = this.db.transaction(() => {
       // 2. Validate original sale
       const origDetails = this.saleRepo.getSaleWithDetails(dto.originalSaleId);
-      if (!origDetails || origDetails.sale.status !== 'CLOSED') {
-        throw new AppError('Original sale must exist and be CLOSED', ErrorCodes.VALIDATION_ERROR);
+      if (!origDetails) {
+        throw new AppError('Original sale must exist', ErrorCodes.VALIDATION_ERROR, 400);
+      }
+      if (origDetails.sale.status === 'VOIDED') {
+        throw new AppError('A voided sale cannot be returned', ErrorCodes.VALIDATION_ERROR, 400);
+      }
+      if (origDetails.sale.status !== 'CLOSED') {
+        throw new AppError('Original sale must exist and be CLOSED', ErrorCodes.VALIDATION_ERROR, 400);
+      }
+      if (origDetails.sale.sale_type !== 'SALE') {
+        throw new AppError('Only standard sales can be returned', ErrorCodes.VALIDATION_ERROR, 400);
       }
 
       const shift = this.shiftRepo.getShiftById(dto.shiftId);
       if (!shift || shift.status !== 'OPEN') {
-        throw new AppError('An open shift is required to process a return', ErrorCodes.VALIDATION_ERROR);
+        throw new AppError('An open shift is required to process a return', ErrorCodes.VALIDATION_ERROR, 400);
       }
 
       // Check remaining returnable quantities
@@ -449,18 +458,23 @@ export class SaleService {
       const cogsAssignments = new Map<string, { unitCostScaled: number; totalCostScaled: number }>();
 
       for (const item of dto.items) {
+        if (!item.quantityReturn || item.quantityReturn <= 0) {
+          throw new AppError('Return quantity must be greater than zero', ErrorCodes.VALIDATION_ERROR, 400);
+        }
         const origItem = origDetails.items.find((i) => i.id === item.originalSaleItemId);
         if (!origItem) {
-          throw new AppError(`Item '${item.originalSaleItemId}' not found in original sale`, ErrorCodes.VALIDATION_ERROR);
+          throw new AppError(`Item '${item.originalSaleItemId}' not found in original sale`, ErrorCodes.VALIDATION_ERROR, 400);
         }
 
         const maxReturnable = returnableMap.get(item.originalSaleItemId) || 0;
         if (item.quantityReturn > maxReturnable) {
           throw new AppError(
             `Requested return quantity (${item.quantityReturn}) exceeds remaining returnable quantity (${maxReturnable})`,
-            ErrorCodes.VALIDATION_ERROR
+            ErrorCodes.VALIDATION_ERROR,
+            400
           );
         }
+        returnableMap.set(item.originalSaleItemId, maxReturnable - item.quantityReturn);
 
         const pkgDetails = this.catalogRepo.getPackagingDetails(origItem.packaging_id)!;
         const returnLineId = generateUuid();
@@ -500,16 +514,102 @@ export class SaleService {
       // Calculate return commercial amounts
       const calculation = SaleCalculator.calculateSale(returnLines, Money.zero());
 
-      // Validate refund payments
-      const totalRefundMinor = dto.refundPayments.reduce((sum, p) => sum + p.amountAppliedMinor, 0);
-      if (totalRefundMinor !== calculation.grandTotal.minorUnits) {
+      // 1. Gather original payment breakdown (incoming payments)
+      const origPaymentsByMethod = new Map<string, number>();
+      let origTotalApplied = 0;
+      let origCashTotal = 0;
+      for (const p of origDetails.payments) {
+        if (p.direction === 'IN') {
+          const prev = origPaymentsByMethod.get(p.payment_method_id) || 0;
+          origPaymentsByMethod.set(p.payment_method_id, prev + p.amount_applied);
+          origTotalApplied += p.amount_applied;
+          const pm = this.orgRepo.getPaymentMethodById(p.payment_method_id);
+          if (pm?.method_type === 'CASH') {
+            origCashTotal += p.amount_applied;
+          }
+        }
+      }
+
+      const returnGrandTotal = calculation.grandTotal.minorUnits;
+      const isSplitPayment = origPaymentsByMethod.size > 1;
+
+      // 2. Compute proportional refund target per payment method for this return
+      // Using largest remainder method so integer sum strictly equals returnGrandTotal
+      const proportionalTargets = new Map<string, number>();
+      if (origTotalApplied > 0) {
+        let allocatedSum = 0;
+        const remainders: Array<{ methodId: string; remainder: number }> = [];
+
+        for (const [methodId, origAmount] of origPaymentsByMethod.entries()) {
+          const exact = (returnGrandTotal * origAmount) / origTotalApplied;
+          const floorVal = Math.floor(exact);
+          proportionalTargets.set(methodId, floorVal);
+          allocatedSum += floorVal;
+          remainders.push({ methodId, remainder: exact - floorVal });
+        }
+
+        const diff = returnGrandTotal - allocatedSum;
+        remainders.sort((a, b) => b.remainder - a.remainder);
+        for (let i = 0; i < diff; i++) {
+          const mId = remainders[i % remainders.length].methodId;
+          proportionalTargets.set(mId, (proportionalTargets.get(mId) || 0) + 1);
+        }
+      }
+
+      // If caller did not provide refundPayments, auto-populate with exact proportional refund
+      let refundPayments = dto.refundPayments;
+      if (!refundPayments || refundPayments.length === 0) {
+        refundPayments = Array.from(proportionalTargets.entries())
+          .filter(([_, amount]) => amount > 0)
+          .map(([methodId, amount]) => ({
+            paymentMethodId: methodId,
+            amountAppliedMinor: amount,
+            amountReceivedMinor: amount
+          }));
+      }
+
+      // Validate total refund equals return grand total
+      const totalRefundMinor = refundPayments.reduce((sum, p) => sum + p.amountAppliedMinor, 0);
+      if (totalRefundMinor !== returnGrandTotal) {
         throw new AppError(
-          `Refund payments (${totalRefundMinor}) must equal return grand total (${calculation.grandTotal.minorUnits})`,
-          ErrorCodes.VALIDATION_ERROR
+          `Refund payments (${totalRefundMinor}) must equal return grand total (${returnGrandTotal})`,
+          ErrorCodes.VALIDATION_ERROR,
+          400
         );
       }
 
-      const processedRefunds = dto.refundPayments.map((p) => {
+      // Invariant: If original sale had no cash, refund CANNOT use cash drawer (never pay card from cash drawer)
+      const refundCashTotal = refundPayments.reduce((sum, p) => {
+        const pm = this.orgRepo.getPaymentMethodById(p.paymentMethodId);
+        return pm?.method_type === 'CASH' ? sum + p.amountAppliedMinor : sum;
+      }, 0);
+
+      if (origCashTotal === 0 && refundCashTotal > 0) {
+        throw new AppError('Cannot refund card or non-cash payment methods from cash drawer', ErrorCodes.VALIDATION_ERROR, 400);
+      }
+
+      // Invariant: For split-payment sales, each payment method must be refunded proportionally
+      if (isSplitPayment) {
+        for (const [methodId, targetAmount] of proportionalTargets.entries()) {
+          const refundMethodSum = refundPayments
+            .filter((p) => p.paymentMethodId === methodId)
+            .reduce((sum, p) => sum + p.amountAppliedMinor, 0);
+
+          if (refundMethodSum !== targetAmount) {
+            throw new AppError(
+              `A return on a split-payment sale must refund each payment method proportionally. Method ${methodId} expects ${targetAmount}, received ${refundMethodSum}.`,
+              ErrorCodes.VALIDATION_ERROR,
+              400
+            );
+          }
+        }
+      } else {
+        if (origCashTotal > 0 && refundCashTotal > origCashTotal) {
+          throw new AppError('Refund cash amount cannot exceed cash received in original sale', ErrorCodes.VALIDATION_ERROR, 400);
+        }
+      }
+
+      const processedRefunds = refundPayments.map((p) => {
         const method = this.orgRepo.getPaymentMethodById(p.paymentMethodId);
         if (!method) {
           throw new AppError('Payment method not found', ErrorCodes.VALIDATION_ERROR);
@@ -590,7 +690,7 @@ export class SaleService {
       });
 
       // Record credit ledger entries for returns credited back to customer account
-      for (const p of dto.refundPayments) {
+      for (const p of refundPayments) {
         const method = this.orgRepo.getPaymentMethodById(p.paymentMethodId);
         if (method?.method_type === 'CREDIT' && origDetails.sale.customer_id) {
           const cRepo = this.customerRepo || new CustomerRepository(this.db);
@@ -711,13 +811,21 @@ export class SaleService {
     const executeTx = this.db.transaction(() => {
       const details = this.saleRepo.getSaleWithDetails(params.saleId);
       if (!details || details.sale.status !== 'CLOSED') {
-        throw new AppError('Sale must exist and be in CLOSED status to be voided', ErrorCodes.VALIDATION_ERROR);
+        throw new AppError('Sale must exist and be in CLOSED status to be voided', ErrorCodes.VALIDATION_ERROR, 400);
+      }
+
+      if (details.sale.sale_type !== 'SALE') {
+        throw new AppError('Only standard sales can be voided', ErrorCodes.VALIDATION_ERROR, 400);
+      }
+
+      if (this.saleRepo.hasReturns(params.saleId)) {
+        throw new AppError('A sale with returns cannot be voided', ErrorCodes.VALIDATION_ERROR, 400);
       }
 
       // Check current shift
       const activeShift = this.shiftRepo.getActiveShift(params.deviceId);
       if (!activeShift || details.sale.shift_id !== activeShift.id) {
-        throw new AppError('Sale can only be voided within the active current shift', ErrorCodes.VALIDATION_ERROR);
+        throw new AppError('Sale can only be voided within the active current shift', ErrorCodes.VALIDATION_ERROR, 400);
       }
 
       // Reverse stock movements

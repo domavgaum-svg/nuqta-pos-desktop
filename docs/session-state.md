@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-10-07  
 **Branch:** `checkpoint/pre-audit`  
-**Current State:** Steps 1 through 6 Completed. Ready for Final Deliverable Report.
+**Current State:** Step 1 (Financial Correctness) Completed. Proceeding to Step 2.
 
 ---
 
@@ -75,3 +75,29 @@ This document tracks work state across engineering sessions against `docs/AGENT_
 ### Step 6: Documentation (COMPLETED)
 - Created [docs/known-limitations.md](file:///h:/AITTTTTTTTT/docs/known-limitations.md) detailing physical peripheral dependencies, Egyptian Tax Authority (ETA) PKCS#11 hardware signing boundaries, and single-host network mode limits.
 - Created [docs/manual-test-checklist.md](file:///h:/AITTTTTTTTT/docs/manual-test-checklist.md) detailing step-by-step verification checklist for QA and field technicians testing with real hardware.
+
+---
+
+## 3. Financial Invariants Enforcement & Real Money Audit (STEP 1)
+- **Identified and Fixed Real Money Vulnerabilities:**
+  1. **Void on Returned Sales Double-Refunded Cash & Inventory:**
+     - Previously, `voidSale` did not verify if a sale had any existing return transactions (`original_sale_id = ? AND status = 'CLOSED' AND sale_type = 'RETURN'`). Voiding a partially or fully returned sale duplicated inventory restocking and issued a duplicate cash-drawer reversal.
+     - **Fix:** Added `saleRepository.hasReturns(saleId)` check in `voidSale` rejecting any void if returns exist with HTTP 400 (`A sale with returns cannot be voided`).
+  2. **Return on Voided Sales Permitted Cash Extraction:**
+     - Previously, `processReturn` did not reject voided original sales.
+     - **Fix:** Explicit rejection in `processReturn` if `origDetails.sale.status === 'VOIDED'` with HTTP 400 (`A voided sale cannot be returned`).
+  3. **Return Quantity Bounds Checking:**
+     - Enforced strictly that return quantity must be > 0 and cannot exceed the original sold quantity minus previously returned quantities across all return records.
+  4. **Proportional Split-Payment Refund & Cash Drawer Leak Prevention:**
+     - Previously, arbitrary payment refund lists were accepted, allowing a refund on a 100% card or split card/cash sale to be paid out 100% as cash from the drawer, stealing physical cash from the register.
+     - **Fix:** Enforced proportional refund across original payment methods using largest-remainder algorithm. Strictly forbade cash drawer refunds if original sale had no cash payment, and required proportional split on split-tender sales.
+- **E2E Financial State Logging & Separation:**
+  - In `scripts/run-e2e-installed.js`, implemented `printFinancialState(stepLabel)` querying `pos.db` to dump `sales`, `stock_levels`, `cash_movements`, and `stock_movements` tables via `console.table` after each of steps 4, 5, 6, 7, and 8.
+  - Separated sale return (step 6 on sale1) and void (step 7 on newly created separate sale3).
+  - Derived expected drawer cash strictly from raw transaction inputs inside the script rather than application state.
+- **Tests Added & Verified:**
+  - Unit tests in `tests/unit/financial-invariants.test.ts` (5 tests).
+  - Integration tests in `tests/integration/pos-core-api.test.ts` (3 tests).
+  - Updated `tests/integration/phase1-sales-and-operations.test.ts`.
+  - Typecheck passed (0 errors); 56/56 test files passed, 277/277 tests passed.
+

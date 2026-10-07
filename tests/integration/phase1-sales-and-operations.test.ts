@@ -358,7 +358,8 @@ describe('Integration: Phase 1 Complete End-to-End Sales, Inventory, Cash, and F
         { originalSaleItemId: sale1.items[0].id, quantityReturn: 1 }
       ],
       refundPayments: [
-        { paymentMethodId: cashMethod.id, amountAppliedMinor: 1710 }
+        { paymentMethodId: cardMethod.id, amountAppliedMinor: 710 },
+        { paymentMethodId: cashMethod.id, amountAppliedMinor: 1000 }
       ]
     });
 
@@ -371,8 +372,9 @@ describe('Integration: Phase 1 Complete End-to-End Sales, Inventory, Cash, and F
     const stockAfterReturn = inventoryService.getBalance(branch.id, variant.id);
     expect(stockAfterReturn?.quantity_base).toBe(75);
 
-    // Cash drawer reduced by 17.10 EGP: 520.00 - 17.10 = 502.90 EGP (50290 piastres)
-    expect(shiftService.reconstructExpectedCash(shift.id).minorUnits).toBe(50290);
+    // Cash drawer reduced proportionally by 10.00 EGP cash: 520.00 - 10.00 = 510.00 EGP (51000 piastres)
+    // Card amount (7.10 EGP) is returned to card and does not touch cash drawer
+    expect(shiftService.reconstructExpectedCash(shift.id).minorUnits).toBe(51000);
 
     // Trying to return more than remaining 1 piece should be rejected
     expect(() =>
@@ -388,7 +390,8 @@ describe('Integration: Phase 1 Complete End-to-End Sales, Inventory, Cash, and F
           { originalSaleItemId: sale1.items[0].id, quantityReturn: 2 } // Only 1 returnable!
         ],
         refundPayments: [
-          { paymentMethodId: cashMethod.id, amountAppliedMinor: 3420 }
+          { paymentMethodId: cardMethod.id, amountAppliedMinor: 1420 },
+          { paymentMethodId: cashMethod.id, amountAppliedMinor: 2000 }
         ]
       })
     ).toThrow(/exceeds remaining returnable/i);
@@ -413,9 +416,9 @@ describe('Integration: Phase 1 Complete End-to-End Sales, Inventory, Cash, and F
     });
 
     expect(closedShift.status).toBe('CLOSED');
-    expect(closedShift.expected_cash).toBe(50290);
+    expect(closedShift.expected_cash).toBe(51000);
     expect(closedShift.actual_cash).toBe(50000);
-    expect(closedShift.difference).toBe(-290); // Shortage of 2.90 EGP
+    expect(closedShift.difference).toBe(-1000); // Shortage of 10.00 EGP
 
     // -------------------------------------------------------------
     // 10. IMMUTABILITY CHECK: Closed Sale Cannot Be Deleted

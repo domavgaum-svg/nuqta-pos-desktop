@@ -132,6 +132,16 @@ export class SaleRepository {
   }
 
   /**
+   * Checks whether any closed returns exist for the given sale.
+   */
+  hasReturns(saleId: string): boolean {
+    const row = this.db.prepare(`
+      SELECT 1 FROM sales WHERE original_sale_id = ? AND status = 'CLOSED' AND sale_type = 'RETURN' LIMIT 1
+    `).get(saleId);
+    return !!row;
+  }
+
+  /**
    * Persists a closed sale and all related items, taxes, and payments.
    */
   insertClosedSale(params: {

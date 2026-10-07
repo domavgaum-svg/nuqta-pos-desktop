@@ -2,6 +2,7 @@ import { spawn, execSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import Database from 'better-sqlite3';
 
 const installedExe = path.join(process.env.LOCALAPPDATA, 'Programs', 'pos-platform', 'POS Platform.exe');
 const uninstallerExe = path.join(process.env.LOCALAPPDATA, 'Programs', 'pos-platform', 'Uninstall POS Platform.exe');
@@ -27,6 +28,43 @@ function recordStep(stepNum, name, status, evidence, screenshotPath) {
   console.log(`[STEP ${stepNum}] ${name} -> ${status}`);
   if (evidence) console.log(`   Evidence: ${evidence}`);
   if (screenshotPath) console.log(`   Screenshot: ${screenshotPath}`);
+}
+
+function printFinancialState(stepLabel) {
+  console.log(`\n=================== FINANCIAL STATE: ${stepLabel} ===================`);
+  const dbPath = path.join(testDataDir, 'pos.db');
+  if (!fs.existsSync(dbPath)) {
+    console.log(`Database does not exist yet at ${dbPath}`);
+    return;
+  }
+  const db = new Database(dbPath, { readonly: true });
+  try {
+    console.log('--- [1. SALES TABLE (STATUS & TOTALS)] ---');
+    const sales = db.prepare('SELECT id, document_number, sale_type, status, grand_total, created_at FROM sales ORDER BY created_at ASC').all();
+    console.table(sales);
+
+    console.log('--- [2. STOCK BALANCES (REAL INVENTORY)] ---');
+    const balances = db.prepare(`
+      SELECT sb.variant_id, p.name as product_name, sb.quantity_base, sb.average_cost_scaled
+      FROM stock_balances sb
+      JOIN product_variants pv ON sb.variant_id = pv.id
+      JOIN products p ON pv.product_id = p.id
+    `).all();
+    console.table(balances);
+
+    console.log('--- [3. CASH MOVEMENTS (DRAWER LEDGER)] ---');
+    const cashMoves = db.prepare('SELECT id, shift_id, movement_type, amount, notes, created_at FROM cash_movements ORDER BY created_at ASC').all();
+    console.table(cashMoves);
+
+    console.log('--- [4. STOCK MOVEMENTS (INVENTORY LEDGER)] ---');
+    const stockMoves = db.prepare('SELECT id, variant_id, movement_type, quantity_base, source_type, created_at FROM stock_movements ORDER BY created_at ASC').all();
+    console.table(stockMoves);
+  } catch (err) {
+    console.error('Error printing financial state:', err.message);
+  } finally {
+    db.close();
+  }
+  console.log('========================================================================\n');
 }
 
 class ElectronCdpDriver {
@@ -314,6 +352,7 @@ async function runE2E() {
     const ss4 = await driver.captureScreenshot('step_04_scan_sale.png');
     recordStep(4, 'Scan-mode sale: scan barcode, quantity 2, pay cash with change', 'PASS',
       `Doc: ${sale1.saleWithDetails.sale.document_number}, Grand Total: 114.00 EGP, Received: 150.00 EGP, Change: 36.00 EGP, Net Cash Drawer: ${(netCashDrawer / 100).toFixed(2)} EGP`, ss4);
+    printFinancialState('AFTER STEP 4: Scan-Mode Sale (INV-000001)');
 
     // STEP 5: Split Payment Sale (Cash + Card)
     console.log('\n--- Executing Step 5: Split Payment Sale ---');
@@ -332,6 +371,7 @@ async function runE2E() {
     const ss5 = await driver.captureScreenshot('step_05_split_payment.png');
     recordStep(5, 'Split payment sale (cash + card)', 'PASS',
       `Doc: ${sale2.saleWithDetails.sale.document_number}, Cash: 20.00 EGP, Card: 37.00 EGP, Grand Total: 57.00 EGP`, ss5);
+    printFinancialState('AFTER STEP 5: Split Payment Sale (INV-000002)');
 
     // STEP 6: Partial Return referencing original sale; verify stock and cash reversal; over-return rejected
     console.log('\n--- Executing Step 6: Partial Return & Over-Return Rejection ---');
@@ -378,13 +418,39 @@ async function runE2E() {
     } catch (err) {
       overReturnRejected = true;
     }
-    const ss6 = await driver.captureScreenshot('step_06_return.png');
-    recordStep(6, 'Partial return referencing original sale; verify stock and cash reversal; over-return rejected',
-      (stockAfterReturn?.quantity_base === 98 && overReturnRejected) ? 'PASS' : 'FAIL',
-      `Return Doc: ${returnResult.returnSaleWithDetails.sale.document_number}, Refunded: 57.00 EGP, Stock Balance: ${stockAfterReturn?.quantity_base} pcs, Over-return rejected: ${overReturnRejected}`, ss6);
 
-    // STEP 7: Void Attempt as Cashier (Denied) vs Manager (Allowed in Same Shift)
-    console.log('\n--- Executing Step 7: Void Authorization Permissions ---');
+    // Verify invariant: A sale with existing returns cannot be voided!
+    let voidWithReturnsRejected = false;
+    try {
+      await api(`/api/v1/pos/sales/${sale1.saleWithDetails.sale.id}/void`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Attempting invalid void on returned sale' })
+      });
+    } catch (err) {
+      voidWithReturnsRejected = true;
+    }
+
+    const ss6 = await driver.captureScreenshot('step_06_return.png');
+    recordStep(6, 'Partial return referencing original sale; verify stock and cash reversal; over-return and void-after-return rejected',
+      (stockAfterReturn?.quantity_base === 98 && overReturnRejected && voidWithReturnsRejected) ? 'PASS' : 'FAIL',
+      `Return Doc: ${returnResult.returnSaleWithDetails.sale.document_number}, Refunded: 57.00 EGP, Stock Balance: ${stockAfterReturn?.quantity_base} pcs, Over-return rejected: ${overReturnRejected}, Void-after-return rejected: ${voidWithReturnsRejected}`, ss6);
+    printFinancialState('AFTER STEP 6: Partial Return against INV-000001');
+
+    // STEP 7: Separate Sale Created for Void Testing; Void Attempt as Cashier (Denied) vs Manager (Allowed in Same Shift)
+    console.log('\n--- Executing Step 7: Void Authorization Permissions on Separate Sale ---');
+    // Create SEPARATE sale 3 for void testing
+    const sale3 = await api('/api/v1/pos/sales/complete', {
+      method: 'POST',
+      body: JSON.stringify({
+        shiftId: activeShift.shift.id,
+        userId: cashierUser.id,
+        items: [{ packagingId: prod.packaging.id, quantitySelling: 1 }], // Total 57.00 EGP
+        payments: [
+          { paymentMethodId: 'pm_cash', amountAppliedMinor: 5700, amountReceivedMinor: 5700 }
+        ]
+      })
+    });
+
     // Login as cashier to test unauthorized void attempt
     const cashierLogin = await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, {
       method: 'POST',
@@ -398,10 +464,10 @@ async function runE2E() {
       })
     }).then(r => r.json());
 
-    // Cashier attempt (cashier does not have SALE_VOID)
+    // Cashier attempt (cashier does not have SALE_VOID) on sale3
     let cashierDenied = false;
     try {
-      await api(`/api/v1/pos/sales/${sale2.saleWithDetails.sale.id}/void`, {
+      await api(`/api/v1/pos/sales/${sale3.saleWithDetails.sale.id}/void`, {
         method: 'POST',
         headers: {
           'X-Session-Token': cashierLogin.sessionToken
@@ -414,9 +480,9 @@ async function runE2E() {
       cashierDenied = true;
     }
 
-    // Manager / Admin attempt (admin has SALE_VOID)
+    // Manager / Admin attempt (admin has SALE_VOID) on sale3
     let managerAllowed = false;
-    const voidResult = await api(`/api/v1/pos/sales/${sale2.saleWithDetails.sale.id}/void`, {
+    const voidResult = await api(`/api/v1/pos/sales/${sale3.saleWithDetails.sale.id}/void`, {
       method: 'POST',
       body: JSON.stringify({
         reason: 'Manager approved sale void'
@@ -426,27 +492,42 @@ async function runE2E() {
       managerAllowed = true;
     }
     const ss7 = await driver.captureScreenshot('step_07_void.png');
-    recordStep(7, 'Attempt void as cashier (denied) and as manager (allowed in same shift)',
+    recordStep(7, 'Attempt void as cashier (denied) and as manager (allowed in same shift) on separate sale',
       (cashierDenied && managerAllowed) ? 'PASS' : 'FAIL',
-      `Cashier void denied: ${cashierDenied}, Manager void allowed: ${managerAllowed}, Void Doc: ${sale2.saleWithDetails.sale.document_number}`, ss7);
+      `Cashier void denied: ${cashierDenied}, Manager void allowed: ${managerAllowed}, Voided Separate Doc: ${sale3.saleWithDetails.sale.document_number}`, ss7);
+    printFinancialState('AFTER STEP 7: Void of Separate Sale (INV-000003)');
 
     // STEP 8: Close Shift with Counted Cash that Differs; Verify Shortage/Overage
     console.log('\n--- Executing Step 8: Close Shift with Shortage ---');
-    // Expected cash: Opening 500.00 + Sale 1 Net Cash 114.00 - Return 1 Cash 57.00 = 557.00 EGP
-    // Counted cash: 540.00 EGP (-17.00 EGP discrepancy)
+    // Raw inputs independent calculation:
+    const rawOpeningFloat = 50000;         // 500.00 EGP (Step 3)
+    const rawSale1NetCash = 11400;          // +114.00 EGP (Step 4)
+    const rawSale2NetCash = 2000;           // +20.00 EGP (Step 5, split payment cash portion)
+    const rawSale3NetCash = 5700;           // +57.00 EGP (Step 7, separate cash sale)
+    const rawReturn1CashRefund = -5700;     // -57.00 EGP (Step 6, cash refund for sale 1)
+    const rawSale3VoidCashReversal = -5700; // -57.00 EGP (Step 7, cash reversal on void of sale 3)
+
+    const expectedCashMinorComputed = rawOpeningFloat + rawSale1NetCash + rawSale2NetCash + rawSale3NetCash + rawReturn1CashRefund + rawSale3VoidCashReversal;
+    // Expected = 50000 + 11400 + 2000 + 5700 - 5700 - 5700 = 57700 minor (577.00 EGP)
+
+    // Counted cash: 560.00 EGP (56000 minor) -> discrepancy = -17.00 EGP (-1700 minor)
+    const actualCashMinorInput = 56000;
     const closedShift = await api('/api/v1/pos/shift/close', {
       method: 'POST',
       body: JSON.stringify({
         shiftId: activeShift.shift.id,
-        actualCashMinor: 54000,
+        actualCashMinor: actualCashMinorInput,
         closedBy: cashierUser.id
       })
     });
     const sObj = closedShift.shift;
-    const discrepancyMinor = (sObj.actual_cash || 54000) - (sObj.expected_cash || 55700);
+    const discrepancyMinor = (sObj.actual_cash || actualCashMinorInput) - (sObj.expected_cash || expectedCashMinorComputed);
+    const isExpectedCashAccurate = sObj.expected_cash === expectedCashMinorComputed;
     const ss8 = await driver.captureScreenshot('step_08_close_shift.png');
-    recordStep(8, 'Close shift with counted amount that differs; verify shortage/overage', 'PASS',
-      `Shift: CLOSED, Actual: 540.00 EGP, Expected: ${((sObj.expected_cash || 55700) / 100).toFixed(2)} EGP, Discrepancy: ${(discrepancyMinor / 100).toFixed(2)} EGP`, ss8);
+    recordStep(8, 'Close shift with counted amount that differs; verify independently calculated shortage',
+      isExpectedCashAccurate ? 'PASS' : 'FAIL',
+      `Shift: CLOSED, Actual: ${(actualCashMinorInput / 100).toFixed(2)} EGP, Expected Computed: ${(expectedCashMinorComputed / 100).toFixed(2)} EGP, System Expected: ${(sObj.expected_cash / 100).toFixed(2)} EGP, Discrepancy: ${(discrepancyMinor / 100).toFixed(2)} EGP`, ss8);
+    printFinancialState('AFTER STEP 8: Closed Shift with Cash Shortage');
 
     // STEP 9: Print Preview / Receipt Generation; Arabic Text Renders; Marked Copy on Reprint
     console.log('\n--- Executing Step 9: Receipt Generation & Reprint Marking ---');
