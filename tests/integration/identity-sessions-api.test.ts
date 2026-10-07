@@ -284,12 +284,24 @@ describe('Integration: Identity, RBAC, Sessions, and Manager Approval HTTP APIs'
     expect(failApprovalRes.statusCode).toBe(403);
   });
 
-  it('manages users, roles, and permissions through REST APIs with loopback secret', async () => {
+  it('manages users, roles, and permissions through REST APIs with admin session', async () => {
+    // 0. Login as Admin
+    const loginRes = await server.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: {
+        username: 'admin',
+        pin: '1234',
+        deviceId
+      }
+    });
+    const adminToken = JSON.parse(loginRes.body).sessionToken;
+
     // 1. List Users
     const usersRes = await server.inject({
       method: 'GET',
       url: `/api/v1/users?organizationId=${orgId}`,
-      headers: { 'x-loopback-secret': testSecret }
+      headers: { 'x-loopback-secret': testSecret, 'x-session-token': adminToken }
     });
     expect(usersRes.statusCode).toBe(200);
     const usersData = JSON.parse(usersRes.body);
@@ -299,7 +311,7 @@ describe('Integration: Identity, RBAC, Sessions, and Manager Approval HTTP APIs'
     const createRes = await server.inject({
       method: 'POST',
       url: '/api/v1/users',
-      headers: { 'x-loopback-secret': testSecret },
+      headers: { 'x-loopback-secret': testSecret, 'x-session-token': adminToken },
       payload: {
         organizationId: orgId,
         username: 'supervisor99',
@@ -315,7 +327,7 @@ describe('Integration: Identity, RBAC, Sessions, and Manager Approval HTTP APIs'
     const updatePinRes = await server.inject({
       method: 'POST',
       url: `/api/v1/users/${newUserData.user.id}/pin`,
-      headers: { 'x-loopback-secret': testSecret },
+      headers: { 'x-loopback-secret': testSecret, 'x-session-token': adminToken },
       payload: { pin: '9900' }
     });
     expect(updatePinRes.statusCode).toBe(200);
@@ -324,7 +336,7 @@ describe('Integration: Identity, RBAC, Sessions, and Manager Approval HTTP APIs'
     const rolesRes = await server.inject({
       method: 'GET',
       url: `/api/v1/roles?organizationId=${orgId}`,
-      headers: { 'x-loopback-secret': testSecret }
+      headers: { 'x-loopback-secret': testSecret, 'x-session-token': adminToken }
     });
     expect(rolesRes.statusCode).toBe(200);
     const rolesData = JSON.parse(rolesRes.body);
@@ -333,7 +345,7 @@ describe('Integration: Identity, RBAC, Sessions, and Manager Approval HTTP APIs'
     const permsRes = await server.inject({
       method: 'GET',
       url: '/api/v1/permissions',
-      headers: { 'x-loopback-secret': testSecret }
+      headers: { 'x-loopback-secret': testSecret, 'x-session-token': adminToken }
     });
     expect(permsRes.statusCode).toBe(200);
     const permsData = JSON.parse(permsRes.body);

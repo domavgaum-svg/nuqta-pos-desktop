@@ -100,6 +100,11 @@ export class UserRepository {
     `).all(organizationId) as UserRow[];
   }
 
+  public getTotalUserCount(): number {
+    const row = this.db.prepare(`SELECT count(*) as count FROM users`).get() as { count: number };
+    return row ? row.count : 0;
+  }
+
   public getUserRoles(userId: string): RoleRow[] {
     return this.db.prepare(`
       SELECT r.* FROM roles r

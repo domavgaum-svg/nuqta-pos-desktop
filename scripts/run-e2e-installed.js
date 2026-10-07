@@ -148,11 +148,13 @@ async function runE2E() {
     const { port, loopbackSecret } = runtimeConfig;
     console.log(`Host runtime active on port ${port} with authenticated loopback secret.`);
 
-    // Helper to call Host API from node with X-Loopback-Secret
+    // Helper to call Host API from node with X-Loopback-Secret and session token
+    let activeSessionToken = null;
     async function api(path, options = {}) {
       const headers = {
         'Content-Type': 'application/json',
         'X-Loopback-Secret': loopbackSecret,
+        ...(activeSessionToken ? { 'X-Session-Token': activeSessionToken } : {}),
         ...(options.headers || {})
       };
       const res = await fetch(`http://127.0.0.1:${port}${path}`, { ...options, headers });
@@ -181,8 +183,28 @@ async function runE2E() {
       });
       adminUser = setupRes.owner;
     } else {
+      const loginRes = await api('/api/v1/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: 'admin',
+          pin: '1234'
+        })
+      });
+      activeSessionToken = loginRes.sessionToken;
       const usersList = await api('/api/v1/users');
       adminUser = usersList.users.find(u => u.username === 'admin') || usersList.users[0];
+    }
+
+    // If activeSessionToken not yet set (we just did setup-owner), login as admin now
+    if (!activeSessionToken) {
+      const loginRes = await api('/api/v1/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: 'admin',
+          pin: '1234'
+        })
+      });
+      activeSessionToken = loginRes.sessionToken;
     }
 
     // Create cashier user for POS register operations

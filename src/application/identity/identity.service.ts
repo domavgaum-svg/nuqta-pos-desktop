@@ -218,8 +218,10 @@ export class IdentityService {
   }
 
   public getUserCount(organizationId?: string): number {
-    const orgId = organizationId || 'org_default';
-    return this.userRepo.listUsers(orgId).length;
+    if (!organizationId) {
+      return this.userRepo.getTotalUserCount();
+    }
+    return this.userRepo.listUsers(organizationId).length;
   }
 
   public async setupOwner(dto: {
@@ -228,11 +230,11 @@ export class IdentityService {
     displayName: string;
     pin: string;
   }): Promise<UserSummaryDto> {
-    const orgId = dto.organizationId || 'org_default';
-    const count = this.getUserCount(orgId);
-    if (count > 0) {
+    const totalCount = this.userRepo.getTotalUserCount();
+    if (totalCount > 0) {
       throw new AppError('First-run setup has already been completed. Owner account already exists.', ErrorCodes.CONFLICT, 409);
     }
+    const orgId = dto.organizationId || 'org_default';
     const adminRole = this.roleRepo.getRoleByName(orgId, 'Administrator');
     const roleIds = adminRole ? [adminRole.id] : [];
     return this.createUser({

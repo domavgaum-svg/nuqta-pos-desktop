@@ -13,7 +13,7 @@ import { IdentityService } from '../../src/application/identity/identity.service
 import { DevicePairingManager } from '../../src/infrastructure/security/device-pairing.js';
 import { HealthCheckService } from '../../src/application/system/health-check.service.js';
 import { PersistenceTestService } from '../../src/application/system/persistence-test.service.js';
-import { AppConfig } from '../../src/core/config/app-config.js';
+import { AppConfig, loadAppConfig } from '../../src/core/config/app-config.js';
 
 describe('Requirement 5: Route Contract Test (UI/Preload to Server Parity)', () => {
   let tempDir: string;
@@ -60,32 +60,17 @@ describe('Requirement 5: Route Contract Test (UI/Preload to Server Parity)', () 
     const roleRepo = new RoleRepository(dbConn.rawDb);
     const passwordHasher = new Argon2PasswordHasher();
     const identityService = new IdentityService(userRepo, roleRepo, passwordHasher);
-    const pairingManager = new DevicePairingManager(dbConn.rawDb, 'test-route-secret');
-    const healthCheckService = new HealthCheckService(dbConn.rawDb, {
-      version: '0.1.0',
-      installDir: tempDir,
-      userDataDir: tempDir
-    });
-    const persistenceTestService = new PersistenceTestService(dbConn.rawDb);
-
-    const config: AppConfig = {
-      version: '0.1.0',
-      mode: 'HOST',
+    const config = loadAppConfig({
       host: {
         bindAddress: '127.0.0.1',
         port: 0,
         loopbackSecret: 'test-route-secret'
-      },
-      database: {
-        path: path.join(tempDir, 'pos.db'),
-        busyTimeoutMs: 5000,
-        walAutocheckpoint: 1000
-      },
-      security: {
-        jwtSecret: 'test-jwt-secret-at-least-32-chars-long',
-        sessionTtlMinutes: 480
       }
-    };
+    });
+
+    const pairingManager = new DevicePairingManager(dbConn.rawDb);
+    const healthCheckService = new HealthCheckService(dbConn, runner, config);
+    const persistenceTestService = new PersistenceTestService(dbConn);
 
     app = createHttpServer({
       config,
