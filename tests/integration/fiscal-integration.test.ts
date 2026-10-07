@@ -16,6 +16,7 @@ import { MockFiscalAdapter } from '../../src/infrastructure/fiscal/mock-fiscal.a
 import { FiscalAdapterFactory } from '../../src/infrastructure/fiscal/index.js';
 import { createHttpServer } from '../../src/transport/http/server.js';
 import { loadAppConfig } from '../../src/core/config/app-config.js';
+import { createMockAdminSession } from '../helpers/test-session.js';
 
 describe('Integration: Fiscal Integration & Outbox Processing (Phase 9)', () => {
   let tempDir: string;
@@ -132,7 +133,8 @@ describe('Integration: Fiscal Integration & Outbox Processing (Phase 9)', () => 
       devicePairingManager,
       fiscalService,
       fiscalRepo,
-      orgRepo
+      orgRepo,
+      mockSession: createMockAdminSession('usr_fisc_admin', orgId)
     });
 
     await server.ready();

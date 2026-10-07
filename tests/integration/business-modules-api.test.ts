@@ -115,7 +115,7 @@ describe('Integration: Business Modules HTTP API (Phase 7 — Grocery & Clothing
       devicePairingManager,
       groceryService,
       clothingService,
-      mockSession: createMockAdminSession('usr_bm_admin', orgId)
+      mockSession: createMockAdminSession(userId, orgId)
     });
 
     await server.ready();

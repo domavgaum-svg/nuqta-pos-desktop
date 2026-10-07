@@ -19,6 +19,7 @@ import { PurchasingService } from '../../src/application/purchasing/purchasing.s
 import { createHttpServer } from '../../src/transport/http/server.js';
 import { loadAppConfig } from '../../src/core/config/app-config.js';
 import { generateUuid } from '../../src/domain/common/id.js';
+import { createMockAdminSession } from '../helpers/test-session.js';
 
 describe('Integration: Inventory & Purchasing API', () => {
   let tempDir: string;
@@ -113,7 +114,8 @@ describe('Integration: Inventory & Purchasing API', () => {
       supplierRepo,
       purchasingRepo,
       purchasingService,
-      stockAuditRepo
+      stockAuditRepo,
+      mockSession: createMockAdminSession(userId, orgId)
     });
 
     await server.ready();

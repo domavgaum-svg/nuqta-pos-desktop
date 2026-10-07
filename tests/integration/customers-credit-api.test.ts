@@ -173,7 +173,7 @@ describe('Integration: Customers & Credit HTTP API (Phase 6)', () => {
       shiftRepo,
       customerRepo,
       customerService,
-      mockSession: createMockAdminSession('usr_cc_admin', orgId)
+      mockSession: createMockAdminSession(userId, orgId, deviceId)
     });
 
     await server.ready();

@@ -248,21 +248,19 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
       sessionToken = authHeader.substring(7).trim();
     }
 
-    if (sessionToken) {
-      if (deps.sessionService) {
-        try {
-          const sessionDto = await deps.sessionService.authenticateSession(sessionToken);
-          request.authenticatedSession = sessionDto;
-        } catch (err) {
-          if (err instanceof AppError) {
-            reply.status(err.statusCode).send(err.toJSON());
-            return reply;
-          }
-          throw err;
+    if (sessionToken && deps.sessionService) {
+      try {
+        const sessionDto = await deps.sessionService.authenticateSession(sessionToken);
+        request.authenticatedSession = sessionDto;
+      } catch (err) {
+        if (err instanceof AppError) {
+          reply.status(err.statusCode).send(err.toJSON());
+          return reply;
         }
-      } else if (deps.mockSession) {
-        request.authenticatedSession = deps.mockSession;
+        throw err;
       }
+    } else if (deps.mockSession) {
+      request.authenticatedSession = deps.mockSession;
     }
 
 

@@ -23,6 +23,7 @@ import { OrganizationRepository } from '../../src/infrastructure/repositories/or
 import { HardwareRepository } from '../../src/infrastructure/hardware/hardware-repository.js';
 import { HardwareService } from '../../src/infrastructure/hardware/hardware-service.js';
 import { ProductService } from '../../src/application/products/product.service.js';
+import { createMockAdminSession } from '../helpers/test-session.js';
 import { InventoryService } from '../../src/application/inventory/inventory.service.js';
 import { ShiftService } from '../../src/application/shifts/shift.service.js';
 import { SaleService } from '../../src/application/sales/sale.service.js';
@@ -189,7 +190,8 @@ describe('Integration: Hardware & Peripherals HTTP APIs (Phase 4)', () => {
       catalogRepo,
       saleRepo,
       orgRepo,
-      hardwareService: hwService
+      hardwareService: hwService,
+      mockSession: createMockAdminSession(userId, orgId, deviceId)
     });
 
     await server.ready();
