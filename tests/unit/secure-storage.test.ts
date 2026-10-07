@@ -168,7 +168,9 @@ describe('Unit: SecureStorage & Linux Fallback Check', () => {
       const vault = JSON.parse(fs.readFileSync(vaultPath, 'utf-8'));
       const originalData = vault.entries['sensitive_key'].data;
       // Flip characters in the ciphertext
-      const tamperedData = originalData.substring(0, originalData.length - 2) + 'ff';
+      const lastTwo = originalData.slice(-2);
+      const replacement = lastTwo === 'ff' ? '00' : 'ff';
+      const tamperedData = originalData.substring(0, originalData.length - 2) + replacement;
       vault.entries['sensitive_key'].data = tamperedData;
       fs.writeFileSync(vaultPath, JSON.stringify(vault), 'utf-8');
 

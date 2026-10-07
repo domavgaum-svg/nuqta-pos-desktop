@@ -1,5 +1,6 @@
-import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage } from 'electron';
+import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog } from 'electron';
 import path from 'node:path';
+import fs from 'node:fs';
 import { HostRuntime } from '../host/runtime.js';
 import { SecureStorage } from '../infrastructure/security/secure-storage.js';
 import { resolveAppPaths } from '../core/config/paths.js';
@@ -164,6 +165,22 @@ app.whenReady().then(async () => {
     await createMainWindow();
   } catch (err) {
     console.error('Fatal initialization error:', err);
+    try {
+      const paths = resolveAppPaths();
+      const logDir = paths.logDir;
+      if (!fs.existsSync(logDir)) {
+        fs.mkdirSync(logDir, { recursive: true });
+      }
+      const errLog = path.join(logDir, 'startup-error.log');
+      fs.appendFileSync(
+        errLog,
+        `[${new Date().toISOString()}] Fatal initialization error: ${err instanceof Error ? err.stack || err.message : String(err)}\n`
+      );
+    } catch {}
+    dialog.showErrorBox(
+      'POS Platform Startup Failure',
+      `A fatal error occurred while starting the POS Platform Host:\n\n${err instanceof Error ? err.message : String(err)}`
+    );
     app.quit();
   }
 });
