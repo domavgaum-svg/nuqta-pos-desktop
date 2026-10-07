@@ -474,20 +474,22 @@ A feature is not done until the packaged, installed application has been run thr
 
 ---
 
-## 36. Provisional Decisions (to confirm)
+## 36. Provisional Decisions (Confirmed & Finalized)
 
-| Decision | Current proposal |
-|---|---|
-| Cost method | Weighted average cost |
-| Rounding | Per line, half-up (verify against fiscal rules) |
-| Shift/drawer | One per device |
-| Void window | Same shift only |
-| Document discount | Distributed proportionally across lines |
-| Multiple taxes per line | Supported through a separate item-tax table |
-| Document number series | Per branch (per-device is possible) |
-| Host runtime | Background runtime starts with Windows; UI is a separate API client |
-| API style and SQLite library | Decided in Milestone 0 |
-| Station discovery | mDNS-style discovery plus manual entry |
+| Decision | Proposal / Decision | Status | Implementation Reference |
+|---|---|---|---|
+| Cost method | Weighted average cost | **CONFIRMED** | `src/domain/inventory/costing.ts`, migration 002 `stock_levels.average_cost_scaled` (1000 cost-subunits per piastre) |
+| Rounding | Per line, half-up integer piastre rounding with remainder reconciliation | **CONFIRMED** | `src/domain/sales/sale-calculator.ts`, tested in `tests/unit/money.test.ts` |
+| Shift/drawer | One active shift and one cash drawer per station device | **CONFIRMED** | Migration 002 unique index `idx_shifts_open_device`, `src/application/shifts/shift.service.ts` |
+| Void window | Same shift only, requiring manager approval (`SALE_VOID`) | **CONFIRMED** | Enforced in `sale.service.ts`, tested in `tests/integration/pos-core-api.test.ts` & E2E Step 9/10 |
+| Document discount | Distributed proportionally across lines via largest-remainder method | **CONFIRMED** | `src/domain/discounts/discount-allocator.ts`, tested in `tests/unit/discount-property.test.ts` |
+| Multiple taxes per line | Supported through separated tax definitions and calculation rules | **CONFIRMED** | Migration 002 `item_taxes` table, `src/domain/taxes/tax-calculator.ts` |
+| Document number series | Per branch atomic sequence | **CONFIRMED** | Migration 002 `document_sequences` table, `src/infrastructure/repositories/sequence.repository.ts` |
+| Host runtime | Background runtime decoupled from UI; UI is an authenticated API client | **CONFIRMED** | `src/host/runtime.ts`, `src/electron/main.ts`, tested in E2E Step 13 & 14 |
+| API style and SQLite library | Fastify HTTP API + better-sqlite3 with WAL and synchronous=FULL | **CONFIRMED** | `src/transport/http/server.ts`, `src/infrastructure/database/connection.ts` |
+| Station discovery | Manual host IP/port entry with 6-digit pairing code and TLS cert pinning in v1 (mDNS deferred) | **CHANGED** | `src/infrastructure/security/device-pairing.ts`, `src/transport/http/station-client.ts` |
+| Fiscal e-Receipt Integration | Unverified schema model & mock adapter; real ETA PKCS#11 hardware signing and live submission deferred | **UNVERIFIED / DEFERRED** | `src/infrastructure/fiscal/eta-receipt.adapter.ts`. Real ETA signing is not implemented. |
+
 
 ---
 

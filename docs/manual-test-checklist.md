@@ -1,8 +1,9 @@
 # POS Platform — Manual Acceptance Testing Checklist
 
-**Document Version:** 1.0  
+**Document Version:** 1.1  
 **Target Environment:** Clean Windows 10/11 x64 Machine with Physical Peripherals  
-**Target Build:** `release/POS Platform Setup 0.1.0.exe`
+**Target Build:** `release/POS Platform Setup 0.1.0.exe`  
+**Notice on Fiscal Integration:** Real Egyptian Tax Authority (ETA) PKCS#11 hardware signing and live submission are NOT implemented and unverified.
 
 This checklist provides step-by-step procedures for QA engineers, field technicians, and store managers verifying the POS Platform with real hardware.
 
@@ -37,21 +38,23 @@ This checklist provides step-by-step procedures for QA engineers, field technici
 |---|---|---|---|---|
 | 3.1 | Shift Opening | Log in as cashier; open shift with 500.00 EGP float. | Shift status changes to `OPEN`; opening cash is recorded in cash ledger. | [ ] |
 | 3.2 | Cash Drawer Balance | Conduct cash sales and refunds during the shift. | System accurately tracks net cash impact in drawer (amounts applied minus change). | [ ] |
-| 3.3 | Shift Close with Variance | Count drawer cash with intentional discrepancy (-20.00 EGP shortage). | Closing shift displays actual vs expected variance (-20.00 EGP) and logs variance in shift report. | [ ] |
+| 3.3 | Shift Close with Variance | Count drawer cash with intentional discrepancy (-10.00 EGP shortage). | Closing shift displays actual vs expected variance (-10.00 EGP) and logs variance in shift report. | [ ] |
 | 3.4 | Shift Summary Print | Print shift Z-report at closing. | Receipt prints total sales, tax summary, payment breakdown, and cash discrepancy with Arabic labels. | [ ] |
 
 ---
 
-## 4. Sales & Return Transactions
+## 4. Sales, Returns & Void Financial Invariants
 
 | # | Test Case | Action | Expected Result | Pass/Fail |
 |---|---|---|---|---|
 | 4.1 | Cash Sale with Change | Scan item (50.00 EGP); tender 100.00 EGP cash. | Grand total 57.00 EGP (inc. 14% VAT); change due 43.00 EGP; official invoice number allocated. | [ ] |
-| 4.2 | Split Payment Sale | Tender 20.00 EGP cash and remainder on debit card. | Multiple payment rows recorded; card reference captured; drawer cash updated by cash portion only. | [ ] |
-| 4.3 | Partial Return | Process return against closed sale referencing invoice number. | Inventory returned to stock; cash refunded; return quantity deducted from original item returnable balance. | [ ] |
-| 4.4 | Over-Return Rejection | Attempt to return more items than originally purchased. | System blocks transaction with validation error. | [ ] |
-| 4.5 | Void Authorization | Cashier attempts to void a sale; manager provides PIN override. | Cashier void denied; manager authorization voids sale, marks document `VOIDED`, and restores inventory. | [ ] |
-| 4.6 | Receipt Reprint Marking | Reprint a closed customer receipt. | Receipt prints with clear **نسخة / COPY** watermark and copy flag. | [ ] |
+| 4.2 | Split Payment Sale | Tender 28.00 EGP cash and 29.00 EGP on debit card. | Multiple payment rows recorded; card reference captured; drawer cash updated by cash portion only (28.00 EGP). | [ ] |
+| 4.3 | Proportional Split Refund | Process return against split-tender sale. | System refunds cash and card proportionally using largest-remainder algorithm. Never pays card portion out of cash drawer. | [ ] |
+| 4.4 | Void on Returned Sale Rejection | Attempt to void a sale that already has partial or full returns. | System rejects void with 400 Bad Request (`A sale with returns cannot be voided`). | [ ] |
+| 4.5 | Return on Voided Sale Rejection | Attempt to process a return against a voided sale. | System rejects return with 400 Bad Request (`A voided sale cannot be returned`). | [ ] |
+| 4.6 | Over-Return Rejection | Attempt to return more quantity than originally purchased (minus prior returns). | System blocks transaction with validation error. | [ ] |
+| 4.7 | Void Authorization & Reversal | Cashier attempts void (denied 403); manager provides PIN override. | Cashier void denied; manager voids sale, status becomes `VOIDED`, drawer cash reversed, stock restored. | [ ] |
+| 4.8 | Receipt Reprint Marking | Reprint a closed customer receipt. | Receipt prints with clear **نسخة / COPY** watermark and copy flag. | [ ] |
 
 ---
 
@@ -59,7 +62,7 @@ This checklist provides step-by-step procedures for QA engineers, field technici
 
 | # | Test Case | Action | Expected Result | Pass/Fail |
 |---|---|---|---|---|
-| 5.1 | Cashier Permission Restrictions | As cashier, attempt to access User Management, Inventory Adjustments, or System Backups. | Access is denied with `403 Forbidden` (`FORBIDDEN_RESOURCE`). | [ ] |
+| 5.1 | Cashier Permission Restrictions | As cashier, attempt to access User Management, Inventory Adjustments, or System Backups. | Access is denied with `403 Forbidden` (`FORBIDDEN_RESOURCE` / `SALE_VOID required`). | [ ] |
 | 5.2 | Lockout Policy | Enter incorrect PIN 5 consecutive times on login screen. | Account is locked for 5 minutes; lockout timer displayed on screen. | [ ] |
 | 5.3 | Unauthenticated Request Rejection | Access non-public API endpoints without `X-Session-Token`. | Returns `401 Unauthorized` (`Active user session required`). | [ ] |
 | 5.4 | Clock Regression Protection | Set system clock backward by 1 day; attempt to complete a sale. | System detects backward clock jump and halts transaction with `ERR_CLOCK_REGRESSION_DETECTED`. | [ ] |
@@ -75,6 +78,7 @@ This checklist provides step-by-step procedures for QA engineers, field technici
 | 6.3 | Concurrent Station Sales | Execute simultaneous sales from two cashier stations. | Host serializes writes via `BEGIN IMMEDIATE`; both sales complete with sequential invoice numbers. | [ ] |
 | 6.4 | Host Disconnection | Disconnect network cable on Host during station operation. | Station displays clear "Host unreachable" message; station does not allow offline unsynced selling. | [ ] |
 | 6.5 | Device Revocation | Revoke cashier station from Host management console. | Station token is revoked immediately; next station request returns `403 Device Revoked`. | [ ] |
+| 6.6 | Protocol Version Incompatibility | Connect station with outdated protocol version. | Host rejects handshake with `426 Upgrade Required`. | [ ] |
 
 ---
 

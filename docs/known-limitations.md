@@ -22,11 +22,14 @@ This document details known limitations, architectural boundaries, and hardware 
 
 ---
 
-## 2. Fiscal Integration (Egyptian Tax Authority - ETA)
+## 2. Fiscal Integration (Egyptian Tax Authority - ETA) — UNVERIFIED & NOT IMPLEMENTED
 
-1. **Schema & Transport:**
-   - **Implemented:** Full schema transformation matching ETA e-Receipt v1.2 specification (`eta-receipt.adapter.ts`), UUID tracking, and asynchronous outbox submission queue.
-   - **Limitation (Hardware Signing):** Live production submission to ETA in Egypt requires a physical USB HSM smart card (PKCS#11 token) issued by accredited certification authorities (e.g. Egypt Trust, Misr Sign). The current implementation calculates a SHA-256 digital digest stub for sandbox and simulation mode, but does not bundle a native PKCS#11 C-library driver. Production live certification requires connecting the client-side HSM signing middleware.
+1. **Official Specification Claim Status:**
+   - **Source of "e-Receipt v1.2" Claim:** The prior mention of "e-Receipt v1.2" was based on an unverified secondary assumption and was **NOT** verified against primary Egyptian Tax Authority (ETA) official documentation. The version claim "v1.2" is removed and marked **UNVERIFIED**.
+2. **Current Implementation Reality:**
+   - **What exists:** An internal domain schema, local database storage (`fiscal_documents`, `fiscal_submissions`), and a stub adapter (`eta-receipt.adapter.ts`) that outputs simulated JSON payloads and mock identifiers.
+   - **What is NOT implemented:** **Real ETA digital signing (PKCS#11 USB HSM smart card token) and real live submission to the ETA production API are NOT implemented.**
+   - **Risks Before Selling to Customers:** This software CANNOT be legally deployed in Egypt as a compliant fiscal e-receipt solution until official ETA technical specifications are reviewed, accredited PKCS#11 hardware signing drivers are integrated, and official ETA sandbox/production certification is completed.
 
 ---
 

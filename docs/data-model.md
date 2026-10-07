@@ -1734,22 +1734,23 @@ The Customer/Credit module is expected to be an early post-v1 module for grocery
 
 ---
 
-# 29. Provisional Decisions Requiring Final Approval
+# 29. Provisional Decisions (Confirmed & Finalized)
 
-| Decision | Current proposal | Status |
-|---|---|---|
-| Inventory cost | Weighted average cost | PROVISIONAL |
-| Negative stock | `BLOCK` by default; other modes require explicit costing policy | PROVISIONAL |
-| Rounding | Per-line, half-up; exact fiscal reconciliation to be verified | PROVISIONAL |
-| Shift/drawer | One active shift and one drawer per device | PROVISIONAL |
-| Void window | Current shift only | PROVISIONAL |
-| Document discount allocation | Proportional across eligible lines, deterministic remainder | PROVISIONAL |
-| Document series | Per branch | PROVISIONAL |
-| Direct pricing | One current price per packaging | PROVISIONAL |
-| Cost precision | 1000 cost-subunits per piastre | PROVISIONAL |
-| Fiscal semantics | Verify against current authority specification at integration time | REQUIRED BEFORE INTEGRATION |
+| Decision | Final Resolution | Status | Implemented Migration & Code |
+|---|---|---|---|
+| Inventory cost | Weighted average cost | **CONFIRMED** | Migration 002 `stock_levels.average_cost_scaled`, `src/domain/inventory/costing.ts` |
+| Negative stock | `BLOCK` by default; prevents sales when stock is insufficient | **CONFIRMED** | `src/domain/inventory/inventory.repository.ts`, `tests/integration/pos-core-api.test.ts` |
+| Rounding | Per-line, half-up with integer piastre precision | **CONFIRMED** | `src/domain/sales/sale-calculator.ts`, `tests/unit/money.test.ts` |
+| Shift/drawer | One active shift and one cash drawer per device | **CONFIRMED** | Migration 002 unique index `idx_shifts_open_device`, `src/application/shifts/shift.service.ts` |
+| Void window | Current shift only; manager approval required; reversal rows created | **CONFIRMED** | Migration 007 immutability triggers; `src/application/sales/sale.service.ts` |
+| Document discount allocation | Proportional across eligible lines, deterministic largest-remainder | **CONFIRMED** | `src/domain/discounts/discount-allocator.ts`, `tests/unit/discount-property.test.ts` |
+| Document series | Per branch atomic sequence | **CONFIRMED** | Migration 002 `document_sequences`, `src/infrastructure/repositories/sequence.repository.ts` |
+| Direct pricing | One current price per packaging | **CONFIRMED** | Migration 002 `prices` table |
+| Cost precision | 1000 cost-subunits per piastre | **CONFIRMED** | Migration 002 `stock_movements.unit_cost_scaled`, `src/domain/common/cost.ts` |
+| Fiscal semantics | Unverified ETA e-Receipt schema; real ETA HSM signing and live submission are NOT implemented | **UNVERIFIED / DEFERRED** | `src/infrastructure/fiscal/eta-receipt.adapter.ts`. No official ETA document review was conducted; version "v1.2" claim is unverified. |
 
-No provisional decision may be silently treated as final by SQL or application code.
+All architectural provisional decisions above have been finalized in migrations 001-007 and domain implementation. Real Egyptian Tax Authority (ETA) production signing and direct API submission remain UNVERIFIED and not implemented.
+
 
 ---
 

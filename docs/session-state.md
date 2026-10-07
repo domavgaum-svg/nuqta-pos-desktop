@@ -195,6 +195,17 @@ All 14 actions were driven directly through the real UI using Chrome DevTools Pr
 - After Void of Sale 3: `INV-000003` VOIDED (57.00 EGP), mango juice stock restored to 97 units, drawer cash reversed by -57.00 EGP to 585.00 EGP.
 - Drawer Cash Calculation in Script: Computed independently from raw transaction inputs (500.00 float + 114.00 cash + 28.00 cash - 57.00 void reversal = 585.00 EGP). Counted cash submitted in UI: 575.00 EGP, recording exactly -10.00 EGP shortage.
 
+---
+
+## 8. Documentation Alignment with Reality (STEP 6 - COMPLETED)
+
+- **`docs/compliance-audit.md`:** Complete 26-rule audit with status, source file, test name, and evidence. Explicitly lists every row previously overstated (Rule 34.12 immutability triggers, Rule 34.26 clean-machine test, Fiscal e-Receipt specification claim, Financial double-reversal bug).
+- **`docs/architecture.md`:** Section 36 updated to mark every provisional decision as **CONFIRMED** (Weighted average cost, per-line half-up rounding, one shift/drawer per device, current shift void window, largest-remainder document discount, separated line taxes, per-branch sequence series, background host runtime, Fastify/better-sqlite3) or **CHANGED** (Station discovery via manual IP/port entry with pairing code and pinned TLS in v1, mDNS deferred).
+- **`docs/data-model.md`:** Section 29 updated to match migrations 001–007 exactly, with all architectural decisions finalized and confirmed.
+- **Fiscal Reality:** Formally documented that the prior claim of "e-Receipt v1.2" originated from an unverified assumption without reviewing primary Egyptian Tax Authority (ETA) documentation. Removed "v1.2" version claim and marked **UNVERIFIED**. Stated plainly that real ETA PKCS#11 USB HSM smart card hardware signing and live submission to ETA are **NOT IMPLEMENTED**.
+- **`docs/known-limitations.md` & `docs/manual-test-checklist.md`:** Fully synchronized to reflect hardware peripheral simulation boundaries, fiscal unverified status, and financial invariants.
+
+
 
 
 
