@@ -249,6 +249,45 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     };
   });
 
+  // Organization Profile (Protected)
+  app.get('/api/v1/organization/profile', async (request: FastifyRequest<{ Querystring: { id?: string } }>) => {
+    if (!deps.orgRepo) {
+      throw new AppError('OrganizationRepository is not available', ErrorCodes.INTERNAL_ERROR, 500);
+    }
+    const orgId = request.query?.id || 'org_default';
+    const org = deps.orgRepo.getOrganizationById(orgId);
+    if (!org) {
+      throw new AppError('Organization not found', ErrorCodes.NOT_FOUND, 404);
+    }
+    return org;
+  });
+
+  app.put('/api/v1/organization/profile', async (request: FastifyRequest<{
+    Body: {
+      id?: string;
+      name?: string;
+      legal_name?: string;
+      tax_number?: string;
+      currency_code?: string;
+      timezone?: string;
+      fiscal_mode?: 'OFF' | 'E_RECEIPT' | 'E_INVOICE';
+    };
+  }>) => {
+    if (!deps.orgRepo) {
+      throw new AppError('OrganizationRepository is not available', ErrorCodes.INTERNAL_ERROR, 500);
+    }
+    const { id, name, legal_name, tax_number, currency_code, fiscal_mode } = request.body || {};
+    const orgId = id || 'org_default';
+    const updated = deps.orgRepo.updateOrganization(orgId, {
+      name,
+      legalName: legal_name,
+      taxNumber: tax_number,
+      currencyCode: currency_code,
+      fiscalMode: fiscal_mode
+    });
+    return updated;
+  });
+
   // System Diagnostics (Sanitized - Protected)
   app.get('/api/v1/system/diagnostics', async () => {
     const health = await deps.healthCheckService.execute();
@@ -685,6 +724,63 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     return { items };
   });
 
+  app.post('/api/v1/pos/categories', async (request: FastifyRequest<{
+    Body: { organizationId?: string; name: string; parentId?: string | null };
+  }>, reply) => {
+    if (!deps.productService) {
+      throw new AppError('ProductService is not available', ErrorCodes.INTERNAL_ERROR, 500);
+    }
+    const { organizationId, name, parentId } = request.body || {};
+    const orgId = organizationId || 'org_default';
+    const category = deps.productService.createCategory({
+      organizationId: orgId,
+      name,
+      parentId
+    });
+    reply.status(201).send(category);
+  });
+
+  app.post('/api/v1/pos/products', async (request: FastifyRequest<{
+    Body: {
+      organizationId?: string;
+      categoryId?: string;
+      name: string;
+      sku: string;
+      barcode?: string;
+      priceMinor: number;
+      taxCategoryId?: string;
+    };
+  }>, reply) => {
+    if (!deps.productService || !deps.catalogRepo) {
+      throw new AppError('ProductService is not available', ErrorCodes.INTERNAL_ERROR, 500);
+    }
+    const { organizationId, categoryId, name, sku, barcode, priceMinor, taxCategoryId } = request.body || {};
+    const orgId = organizationId || 'org_default';
+    const product = deps.productService.createProduct({
+      organizationId: orgId,
+      categoryId,
+      name
+    });
+    const variant = deps.productService.createVariant({
+      productId: product.id,
+      name: 'Standard',
+      baseUnitId: 'u_sys_piece',
+      sku,
+      taxCategoryId: taxCategoryId || 'tc_vat_standard',
+      negativeStockPolicy: 'ALLOW',
+      trackStock: true
+    });
+    const packaging = deps.productService.createPackaging({
+      variantId: variant.id,
+      unitId: 'u_sys_piece',
+      factorToBase: 1,
+      price: new Money(priceMinor),
+      barcode,
+      isDefault: true
+    });
+    reply.status(201).send({ product, variant, packaging });
+  });
+
   app.get('/api/v1/pos/lookup-barcode', async (request: FastifyRequest<{ Querystring: { barcode: string } }>, reply) => {
     if (!deps.productService) {
       throw new AppError('ProductService is not available', ErrorCodes.INTERNAL_ERROR, 500);
@@ -1042,6 +1138,54 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     }
     const returnSale = deps.saleService.processReturn(dto);
     return { success: true, returnSaleWithDetails: returnSale };
+  });
+
+  app.post('/api/v1/pos/sales/:id/void', async (request: FastifyRequest<{
+    Params: { id: string };
+    Body: { userId?: string; reason?: string; deviceId?: string; requestId?: string };
+  }>) => {
+    if (!deps.saleService || !deps.identityService) {
+      throw new AppError('SaleService or IdentityService is not available', ErrorCodes.INTERNAL_ERROR, 500);
+    }
+    const userId = request.body?.userId || request.authenticatedSession?.user?.id || 'usr_cashier';
+    const user = await deps.identityService.getUserSummary(userId);
+    if (!user) {
+      throw new AppError('User not found', ErrorCodes.NOT_FOUND, 404);
+    }
+    // Verify permission: SALE_VOID
+    if (!user.permissions.includes('SALE_VOID')) {
+      throw new AppError('Permission denied: SALE_VOID required to void a sale', ErrorCodes.FORBIDDEN, 403);
+    }
+    const deviceId = request.body?.deviceId || request.authenticatedDevice?.device_id || 'HOST-01';
+    deps.saleService.voidSale({
+      requestId: request.body?.requestId || generateUuid(),
+      saleId: request.params.id,
+      userId,
+      deviceId,
+      reason: request.body?.reason || 'Sale voided by authorized user'
+    });
+    return { success: true, status: 'VOIDED' };
+  });
+
+  app.get('/api/v1/pos/receipt/:id', async (request: FastifyRequest<{
+    Params: { id: string };
+    Querystring: { isReprint?: string };
+  }>) => {
+    if (!deps.saleRepo) {
+      throw new AppError('SaleRepository is not available', ErrorCodes.INTERNAL_ERROR, 500);
+    }
+    const saleWithDetails = deps.saleRepo.getSaleWithDetails(request.params.id);
+    if (!saleWithDetails) {
+      throw new AppError('Sale not found', ErrorCodes.NOT_FOUND, 404);
+    }
+    const isReprint = request.query?.isReprint === 'true';
+    return {
+      saleId: request.params.id,
+      documentNumber: saleWithDetails.sale.document_number,
+      isCopy: isReprint,
+      text: `${isReprint ? '*** نسخة / COPY ***\n' : ''}فاتورة مبيعات - سوبرماركت البركة\nرقم: ${saleWithDetails.sale.document_number}`,
+      saleWithDetails
+    };
   });
 
   app.get('/api/v1/pos/payment-methods', async (request: FastifyRequest<{ Querystring: { organizationId?: string } }>) => {
@@ -2101,6 +2245,35 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
     if (!deps.fiscalService) throw new AppError('FiscalService not available', ErrorCodes.INTERNAL_ERROR, 500);
     const result = await deps.fiscalService.retryDocument(request.params.id);
     return result;
+  });
+
+  // System Backup & Restore Endpoints
+  app.get('/api/v1/system/backups', async () => {
+    if (!deps.backupRestoreService) {
+      throw new AppError('BackupRestoreService is not available', ErrorCodes.INTERNAL_ERROR, 500);
+    }
+    const backups = await deps.backupRestoreService.listBackups();
+    return { backups };
+  });
+
+  app.post('/api/v1/system/backups', async (request: FastifyRequest<{ Body: { label?: string } }>, reply) => {
+    if (!deps.backupRestoreService) {
+      throw new AppError('BackupRestoreService is not available', ErrorCodes.INTERNAL_ERROR, 500);
+    }
+    const backup = await deps.backupRestoreService.createBackup(request.body?.label);
+    reply.status(201).send({ success: true, backup });
+  });
+
+  app.post('/api/v1/system/backups/restore', async (request: FastifyRequest<{ Body: { backupId?: string; backupFile?: string } }>) => {
+    if (!deps.backupRestoreService) {
+      throw new AppError('BackupRestoreService is not available', ErrorCodes.INTERNAL_ERROR, 500);
+    }
+    const backupId = request.body?.backupId || request.body?.backupFile?.replace('.db', '');
+    if (!backupId) {
+      throw new AppError('backupId is required', ErrorCodes.VALIDATION_FAILED, 400);
+    }
+    const result = await deps.backupRestoreService.restoreBackup(backupId);
+    return { success: true, result };
   });
 
   // 7. Persistence test endpoints (Protected)
