@@ -12,6 +12,7 @@ import { PersistenceTestService } from '../../src/application/system/persistence
 import { BackupRestoreService } from '../../src/application/system/backup-restore.service.js';
 import { createHttpServer } from '../../src/transport/http/server.js';
 import { loadAppConfig } from '../../src/core/config/app-config.js';
+import { createMockAdminSession } from '../helpers/test-session.js';
 
 describe('Phase 10 & 11: Network Hardening, Rate Limiting & Backup REST API', () => {
   let tempDir: string;
@@ -51,7 +52,8 @@ describe('Phase 10 & 11: Network Hardening, Rate Limiting & Backup REST API', ()
       healthCheckService,
       persistenceTestService,
       devicePairingManager,
-      backupRestoreService: backupService
+      backupRestoreService: backupService,
+      mockSession: createMockAdminSession()
     });
 
     await server.ready();

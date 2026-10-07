@@ -265,65 +265,6 @@ export function createHttpServer(deps: HttpServerDependencies, serverOptions?: {
       }
     }
 
-    // 6. Test environment fallback: If sessionService is not configured and request is from verified loopback host
-    if (!deps.sessionService && request.isLoopbackHost && !request.authenticatedSession) {
-      let fallbackUserId =
-        (request.body as any)?.userId ||
-        (request.body as any)?.closedBy ||
-        (request.body as any)?.createdBy ||
-        (request.body as any)?.reconciledBy ||
-        (request.body as any)?.receivedBy;
-
-      if (!fallbackUserId) {
-        const rawDb: any =
-          (deps.devicePairingManager as any)?.db ||
-          (deps.catalogRepo as any)?.db ||
-          (deps.shiftRepo as any)?.db ||
-          (deps.customerRepo as any)?.db ||
-          (deps.fiscalRepo as any)?.db ||
-          (deps.groceryService as any)?.groceryRepo?.db ||
-          (deps.clothingService as any)?.clothingRepo?.db;
-        if (rawDb) {
-          try {
-            const firstUser = rawDb.prepare('SELECT id FROM users LIMIT 1').get() as { id: string } | undefined;
-            if (firstUser?.id) {
-              fallbackUserId = firstUser.id;
-            }
-          } catch {}
-        }
-      }
-      if (!fallbackUserId) {
-        fallbackUserId = 'test_operator';
-      }
-
-      const fallbackOrgId = (request.body as any)?.organizationId || (request.query as any)?.organizationId || 'org_default';
-
-      request.authenticatedSession = (deps.mockSession || {
-        session: {
-          id: 'test_session',
-          user_id: fallbackUserId,
-          device_id: 'HOST-01',
-          session_token_hash: 'test_token_hash',
-          started_at: new Date().toISOString(),
-          expires_at: new Date(Date.now() + 86400000).toISOString(),
-          last_seen_at: new Date().toISOString(),
-          revoked_at: null,
-          status: 'ACTIVE' as const
-        },
-        user: {
-          id: fallbackUserId,
-          organization_id: fallbackOrgId,
-          username: 'test_operator',
-          display_name: 'Test Operator',
-          pin_hash: null,
-          status: 'ACTIVE' as const,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString()
-        },
-        roles: ['Administrator'],
-        permissions: ['*']
-      }) as AuthenticatedSessionDto;
-    }
 
     // 7. For EVERY non-public route: a request without a valid session returns 401
     if (!request.authenticatedSession) {

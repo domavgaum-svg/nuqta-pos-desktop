@@ -13,6 +13,7 @@ import { ReportingRepository } from '../../src/infrastructure/repositories/repor
 import { ReportingService } from '../../src/application/reporting/reporting.service.js';
 import { createHttpServer } from '../../src/transport/http/server.js';
 import { loadAppConfig } from '../../src/core/config/app-config.js';
+import { createMockAdminSession } from '../helpers/test-session.js';
 
 describe('Integration: Management Reporting HTTP API (Phase 8)', () => {
   let tempDir: string;
@@ -249,7 +250,8 @@ describe('Integration: Management Reporting HTTP API (Phase 8)', () => {
       healthCheckService,
       persistenceTestService,
       devicePairingManager,
-      reportingService
+      reportingService,
+      mockSession: createMockAdminSession('usr_admin_report', orgId)
     });
   });
 

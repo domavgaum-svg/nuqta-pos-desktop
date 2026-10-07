@@ -23,6 +23,7 @@ import { OrganizationRepository } from '../../src/infrastructure/repositories/or
 import { ProductService } from '../../src/application/products/product.service.js';
 import { InventoryService } from '../../src/application/inventory/inventory.service.js';
 import { ShiftService } from '../../src/application/shifts/shift.service.js';
+import { createMockAdminSession } from '../helpers/test-session.js';
 import { SaleService } from '../../src/application/sales/sale.service.js';
 import { generateUuid } from '../../src/domain/common/id.js';
 
@@ -183,7 +184,8 @@ describe('Integration: POS Core HTTP APIs (Phase 3)', () => {
       shiftService,
       catalogRepo,
       saleRepo,
-      orgRepo
+      orgRepo,
+      mockSession: createMockAdminSession(userId, orgId, deviceId)
     });
   });
 
