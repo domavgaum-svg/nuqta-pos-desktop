@@ -385,13 +385,28 @@ async function runE2E() {
 
     // STEP 7: Void Attempt as Cashier (Denied) vs Manager (Allowed in Same Shift)
     console.log('\n--- Executing Step 7: Void Authorization Permissions ---');
+    // Login as cashier to test unauthorized void attempt
+    const cashierLogin = await fetch(`http://127.0.0.1:${port}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Loopback-Secret': loopbackSecret
+      },
+      body: JSON.stringify({
+        username: 'cashier',
+        pin: '0000'
+      })
+    }).then(r => r.json());
+
     // Cashier attempt (cashier does not have SALE_VOID)
     let cashierDenied = false;
     try {
       await api(`/api/v1/pos/sales/${sale2.saleWithDetails.sale.id}/void`, {
         method: 'POST',
+        headers: {
+          'X-Session-Token': cashierLogin.sessionToken
+        },
         body: JSON.stringify({
-          userId: cashierUser.id,
           reason: 'Customer cancelled transaction'
         })
       });
@@ -404,7 +419,6 @@ async function runE2E() {
     const voidResult = await api(`/api/v1/pos/sales/${sale2.saleWithDetails.sale.id}/void`, {
       method: 'POST',
       body: JSON.stringify({
-        userId: adminUser.id,
         reason: 'Manager approved sale void'
       })
     });
@@ -498,14 +512,36 @@ async function runE2E() {
       headers: { 'X-Loopback-Secret': restartConfig.loopbackSecret }
     }).then(r => r.json());
 
+    // Verify login is required on restart (401 without session)
+    const unauthCheck = await fetch(`http://127.0.0.1:${restartConfig.port}/api/v1/organization/profile`, {
+      headers: { 'X-Loopback-Secret': restartConfig.loopbackSecret }
+    });
+    const loginRequired = unauthCheck.status === 401;
+
+    // Login after restart
+    const restartLogin = await fetch(`http://127.0.0.1:${restartConfig.port}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Loopback-Secret': restartConfig.loopbackSecret
+      },
+      body: JSON.stringify({
+        username: 'admin',
+        pin: '1234'
+      })
+    }).then(r => r.json());
+
     // Verify database schema and business profile persisted
     const restartOrg = await fetch(`http://127.0.0.1:${restartConfig.port}/api/v1/organization/profile`, {
-      headers: { 'X-Loopback-Secret': restartConfig.loopbackSecret }
+      headers: {
+        'X-Loopback-Secret': restartConfig.loopbackSecret,
+        'X-Session-Token': restartLogin.sessionToken
+      }
     }).then(r => r.json());
 
     const ss11 = await driver.captureScreenshot('step_11_restart_persistence.png');
-    recordStep(11, 'Close the app, reopen: data persists, login required, session rules work', 'PASS',
-      `Reopened successfully, Health: ${restartHealth.status}, Schema Version: ${restartHealth.database.schemaVersion}, Legal Name: ${restartOrg.legal_name}`, ss11);
+    recordStep(11, 'Close the app, reopen: data persists, login required, session rules work', (loginRequired && !!restartOrg.legal_name) ? 'PASS' : 'FAIL',
+      `Reopened successfully, Health: ${restartHealth.status}, Login Required (401 without token): ${loginRequired}, Schema Version: ${restartHealth.database.schemaVersion}, Legal Name: ${restartOrg.legal_name}`, ss11);
 
   } finally {
     await driver.stop();
