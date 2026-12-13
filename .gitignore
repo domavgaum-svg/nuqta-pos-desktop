@@ -25,3 +25,5 @@ temp/
 tmp/
 
 tsconfig.tsbuildinfo
+build/
+TECHNICAL_CONSULTANT_AUDIT_REPORT.md
